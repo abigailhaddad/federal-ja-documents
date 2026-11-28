@@ -8,9 +8,10 @@ from zoneinfo import ZoneInfo
 
 from ..collect import config
 from .candidates import Candidate, text_unreadable, value_label, vendor_label
+from .text import T, notices
 
 ET = ZoneInfo("America/New_York")
-PREFIX = "WOAH! J&As"
+PREFIX = T["subject_prefix"]
 # Owner-specific links come from collect/config.py.
 DATASET_URL = config.DATASET_URL
 PROJECT_URL = config.PROJECT_URL
@@ -27,8 +28,8 @@ def day_label(d: datetime) -> str:
 
 
 def subject(picks: list[dict], when: datetime) -> str:
-    top = picks[0]["headline"].rstrip(".") if picks else "nothing WOAH-worthy"
-    return f"{PREFIX} — {day_label(when)}: {top}"
+    top = picks[0]["headline"].rstrip(".") if picks else T["subject_nothing"]
+    return T["subject"].format(prefix=PREFIX, day=day_label(when), top=top)
 
 
 def _md_escape_line(s: str) -> str:
@@ -47,22 +48,22 @@ def reviewed_line(n_reviewed: int, window: dict) -> str:
     """How many notices this email reviewed and from when (the as-of statement), after the picks. It used to be
     in the footer (moved 2026-11-28)."""
     old = window.get("left_out_old")
-    return (f"{n_reviewed} new notice{'s' if n_reviewed != 1 else ''} reviewed today (first collected "
-            f"{window.get('from_label', '?')} to {window.get('to_label', '?')}"
-            + (f"; {old} older notice{'s' if old != 1 else ''} skipped" if old else "") + ").")
+    return T["reviewed_today"].format(n=n_reviewed, notices=notices(n_reviewed), from_label=window.get('from_label', '?'),
+                                      to_label=window.get('to_label', '?'),
+                                      skipped=T["skipped"].format(n=old, notices=notices(old)) if old else "")
 
 
 def collected_line(window: dict) -> str:
     """The as-of statement for an email with no picks: "First collected X to Y (N older notices skipped)." """
     old = window.get("left_out_old")
-    return (f"First collected {window.get('from_label', '?')} to {window.get('to_label', '?')}"
-            + (f"; {old} older notice{'s' if old != 1 else ''} skipped" if old else "") + ".")
+    return T["collected"].format(from_label=window.get('from_label', '?'), to_label=window.get('to_label', '?'),
+                                 skipped=T["skipped"].format(n=old, notices=notices(old)) if old else "")
 
 
 def footer(n_reviewed: int = 0, window: dict | None = None) -> str:
     """ONE line (2026-11-28, the rule for every Federal Data Stories topic). What the digest is, how quotes are
     checked and the caveats are on the about page; the archive and sign-up are linked from there."""
-    return f"---\n\nWritten with Claude. [How this is made]({SITE_URL}/about) · [Code]({PROJECT_URL})"
+    return T["footer"].format(site_url=SITE_URL, project_url=PROJECT_URL)
 
 
 _SMALL = frozenset({"and", "of", "the", "for", "on", "in", "to", "at"})
@@ -141,21 +142,20 @@ def notice_rows(cands: list[Candidate], picks: list[dict], gists: dict | None = 
 def all_notices(cands: list[Candidate], picks: list[dict], gists: dict | None = None) -> str:
     """'All new notices (N)': every candidate, one line each (``notice_rows``),
     picks marked with a star."""
-    lines = [f"## All new notices ({len(cands)})\n"]
+    lines = ["## " + T["all_notices_heading"].format(n=len(cands)) + "\n"]
     for r in notice_rows(cands, picks, gists):
-        bits = [r["org"], _trim(r["title"] or "(no title)", TITLE_CHARS), r["vendor"], r["value"], r["authority"]]
+        bits = [r["org"], _trim(r["title"] or T["no_title"], TITLE_CHARS), r["vendor"], r["value"], r["authority"]]
         star = "\u2605 " if r["pick_rank"] else ""
         gist = _md_escape_line(r["gist"] or "")
         lines.append(f"- {star}" + " \u00b7 ".join(_md_escape_line(str(b)) for b in bits if b)
-                     + f" \u00b7 [SAM.gov]({r['sam_link']})" + (f"  \n  {gist}" if gist else ""))
+                     + f" \u00b7 [{T['sam_short']}]({r['sam_link']})" + (f"  \n  {gist}" if gist else ""))
     lines.append("")
     lines.append(NOTICES_NOTE)
     return "\n".join(lines) + "\n"
 
 
-FIELDS_NOTE = ("Vendor, value and authority are shown only where the AI extraction found them with a "
-               "quote checked against the document; blank means not extracted yet or not stated, not none.")
-GISTS_NOTE = "The one-line summaries are AI-written from each notice's text and are not quote-checked."
+FIELDS_NOTE = T["fields_note"]
+GISTS_NOTE = T["gists_note"]
 NOTICES_NOTE = f"*{FIELDS_NOTE} {GISTS_NOTE}*"
 
 
@@ -180,34 +180,34 @@ def pick_view(p: dict, c: Candidate) -> dict:
             "more_documents": max(0, len(docs) - MAX_DOC_LINKS)}
 
 
-FIGURE_SOURCE_NOTE = " (source of the figure above, quoted by the checks)"
+FIGURE_SOURCE_NOTE = T["figure_source"]
 
 
 def body(picks: list[dict], cands: dict[str, Candidate], n_reviewed: int, window: dict,
          all_cands: list[Candidate] | None = None, gists: dict | None = None) -> str:
     listing = ("\n" + all_notices(all_cands, picks, gists)) if all_cands else ""
     if not picks:
-        return (f"Nothing WOAH-worthy today ({n_reviewed} new notice{'s' if n_reviewed != 1 else ''} "
-                f"reviewed). {collected_line(window)}\n" + listing + "\n" + footer() + "\n")
+        return (T["nothing_today"].format(n=n_reviewed, notices=notices(n_reviewed))
+                + f"{collected_line(window)}\n" + listing + "\n" + footer() + "\n")
     out = []
     for p in picks:
         v = pick_view(p, cands[p["notice_id"]])
         line = " · ".join(x for x in (v["org"], v["vendor"], v["value"], v["authority"]) if x)
         out.append(f"## {v['rank']}. {_md_escape_line(v['headline'])}\n")
         out.append(f"**{_md_escape_line(line)}**  ")
-        bits = [f"Posted {v['posted_date']}"]
+        bits = [T["posted"].format(date=v['posted_date'])]
         if v["award_number"]:
-            bits.append(f"award {v['award_number']}")
+            bits.append(T["award"].format(number=v['award_number']))
         bits.append(f"“{_md_escape_line(v['title'])}”")
         out.append("*" + ", ".join(bits) + "*\n")
         out.append(v["why"] + "\n")
         for q in v["quotes"]:
             src = FIGURE_SOURCE_NOTE if q["added_by_code"] else ""
             out.append(f"> “{_md_escape_line(q['text'])}”  \n> — {q['where']}{src}\n")
-        links = [f"[SAM.gov notice]({v['sam_link']})"]
+        links = [f"[{T['sam_notice']}]({v['sam_link']})"]
         for d in v["documents"]:
             links.append(f"[{_md_escape_line(d['filename'])}]({d['url']})")
         if v["more_documents"]:
-            links.append(f"+{v['more_documents']} more on SAM.gov")
+            links.append(T["more_documents"].format(n=v['more_documents']))
         out.append(" · ".join(links) + "\n")
     return "\n".join(out) + "\n" + reviewed_line(n_reviewed, window) + "\n" + listing + "\n" + footer() + "\n"

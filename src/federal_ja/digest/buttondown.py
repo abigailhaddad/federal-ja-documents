@@ -33,10 +33,12 @@ import requests
 from topic_mail.core import TopicMailError
 from topic_mail.core import topic_tag_id as _topic_tag_id
 
+from .text import T
+
 API = "https://api.buttondown.com/v1"
 API_VERSION = "2026-04-01"
 METADATA_KIND = "federal-ja-digest"
-TOPIC = "J&A digest"
+TOPIC = T["name"]   # the Buttondown tag: text.name in prompts.yaml
 
 
 class SendError(RuntimeError):

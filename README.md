@@ -16,6 +16,7 @@ Collects the Justification & Approval (J&A) documents federal agencies post on S
 - AI-extracted fields (experimental): [src/federal_ja/analysis](src/federal_ja/analysis), run by [extract-daily.yml](.github/workflows/extract-daily.yml); see [docs/field_extraction.md](docs/field_extraction.md)
 - Email digest: [src/federal_ja/digest](src/federal_ja/digest), run by [digest.yml](.github/workflows/digest.yml); see [docs/digest.md](docs/digest.md)
 - Website: [site.py](src/federal_ja/digest/site.py), deployed by [deploy-site.yml](.github/workflows/deploy-site.yml)
+- Every word of the email and the website, including the topic name (the Buttondown tag): `text:` in [prompts.yaml](src/federal_ja/digest/prompts.yaml)
 - Sources, tables and every collection command in detail: [docs/collection.md](docs/collection.md)
 - Handing the project to a new owner: [HANDOFF.md](HANDOFF.md)
 

@@ -37,6 +37,7 @@ from urllib.parse import quote
 
 from ..analysis.data import HF_DATASET, _clean, build_documents
 from ..analysis.text import Document, Page
+from .text import T
 
 HF_BASE = f"https://huggingface.co/datasets/{HF_DATASET}/resolve/"
 
@@ -89,9 +90,7 @@ def checked_facts(r: dict) -> dict:
 # document gives something that is none of these: a unit price, one of two
 # line items, a spend estimate) has no label that would be true, so it is not
 # shown in the summary line at all.
-VALUE_BASIS_LABEL = {"total_including_options": "total incl. options", "base_only": "base period only",
-                     "total_options_not_stated": "total", "modification_or_increase_amount": "modification/increase",
-                     "ceiling_or_maximum": "ceiling", "annual_or_per_period": "per year/period"}
+VALUE_BASIS_LABEL = T["value_basis"]   # prompts.yaml, text:
 
 
 def text_unreadable(e: dict) -> bool:
@@ -126,8 +125,8 @@ def value_label(e: dict) -> str | None:
     # looked at as page images, one had a black box and one an empty line.
     ev = str(_clean(e.get("redaction_evidence")) or "")
     if "[REDACTED] marker" in ev or "filename says redacted" in ev:
-        return "value redacted"
-    return "value blank or redacted"
+        return T["value_redacted"]
+    return T["value_blank_or_redacted"]
 
 
 # How many firm names the vendor slot spells out before "and N more".
@@ -164,7 +163,7 @@ def vendor_label(e: dict) -> str | None:
     if len(names) > 1:
         shown = "; ".join(names[:MAX_VENDOR_NAMES])
         more = len(names) - MAX_VENDOR_NAMES
-        return shown + (f" and {more} more" if more > 0 else "") + f" ({len(names)} firms named)"
+        return shown + (T["vendors_more"].format(n=more) if more > 0 else "") + T["vendors_named"].format(n=len(names))
     # other rows of the table naming a different firm (one firm can hold several CAGE codes)
     # Only a table with two or more CAGE rows counts, and a row counts as another
     # firm only if the vendor's name is not in it: a single row is followed by
@@ -172,10 +171,10 @@ def vendor_label(e: dict) -> str | None:
     # a 5-character part or line number can look like a CAGE code.
     rows = [_squash(n) for n in _CAGE_ROW.findall(" ".join(str(_clean(e.get("vendor_quote")) or "").split()))]
     if len(rows) > 1 and any(r and _squash(first) not in r for r in rows):
-        return f"{first} (one of several firms listed)"
+        return T["vendor_one_of_several"].format(vendor=first)
     return first
 
-DESCRIPTION_PAGE = "SAM.gov notice description"
+DESCRIPTION_PAGE = T["description_page"]
 
 
 def parse_ts(v) -> datetime | None:

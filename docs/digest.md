@@ -11,7 +11,7 @@ notice the email covered, one line each: agency, title, and vendor, value and
 authority only where the extraction found them with a checked quote, with a
 link to SAM.gov; picks first, marked with a star, then by value.
 
-Code: `src/federal_ja/digest/`. Prompts and models:
+Code: `src/federal_ja/digest/`. Prompts and models, and every word of the email and site (`text:`):
 [`src/federal_ja/digest/prompts.yaml`](../src/federal_ja/digest/prompts.yaml).
 Workflow: [`.github/workflows/digest.yml`](../.github/workflows/digest.yml).
 Sample digests from a 7-day backtest: [`docs/digest_samples/`](digest_samples/).

@@ -45,8 +45,9 @@ import yaml
 from ..collect import config
 from . import archive as ar
 from .render import DATASET_URL, ET, FIELDS_NOTE, FIGURE_SOURCE_NOTE, GISTS_NOTE, PROJECT_URL, SITE_URL
+from .text import T, notices
 
-TITLE = "Federal Data Stories: J&A digest"   # the newsletter is Federal Data Stories; this is its J&A topic
+TITLE = T["site_title"].format(name=T["name"])   # the newsletter is Federal Data Stories; this is its J&A topic
 SUBSCRIBE_URL = config.SUBSCRIBE_URL
 # Buttondown's no-JavaScript embed form: a plain POST; Buttondown shows its own
 # confirmation page and sends the double-opt-in email (2026-10-22)
@@ -57,9 +58,7 @@ SUBSCRIBE_FORM_URL = config.SUBSCRIBE_FORM_URL
 DATASET_LABEL = DATASET_URL.removeprefix("https://")
 # 2026-10-22: not "a daily pick of sole-source justifications": every email lists all the
 # new J&As (not all sole-source), and Claude only picks out a few of them
-TAGLINE = ("New federal J&As (justifications for contracts awarded without full and open competition) "
-           "posted on SAM.gov, all listed each morning, with the most remarkable few picked out "
-           "and summarized by Claude")
+TAGLINE = T["tagline"]
 FEED_ITEMS = 30
 # the only files the builder writes (issue pages aside); test_site_dist.py checks the tree independently
 FIXED_FILES = ("index.html", "about.html", "changelog.html", "feed.xml", "style.css", "404.html")
@@ -112,8 +111,8 @@ def _sent_label(entry: dict) -> str:
 def page(title: str, body: str, *, root: str = "", description: str = "", home: bool = False) -> str:
     """``root``: the relative path back to the site root ('' or '../'). ``home``:
     this is the list of past emails, so no link to itself (2026-10-22)."""
-    past = "" if home else f'<a href="{root}index.html">Past emails</a> '
-    past_footer = "" if home else f'<a href="{root}index.html">Past emails</a> · '
+    past = "" if home else f'<a href="{root}index.html">{T["nav_past"]}</a> '
+    past_footer = "" if home else f'<a href="{root}index.html">{T["nav_past"]}</a> · '
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -127,15 +126,14 @@ def page(title: str, body: str, *, root: str = "", description: str = "", home: 
 </head>
 <body>
 <header class="site"><a class="brand" href="{root}index.html">{e(TITLE)}</a>
-<nav>{past}<a href="{root}about.html">About</a> <a href="{root}changelog.html">Changes</a> <a href="{root}feed.xml">RSS</a> <a href="{SUBSCRIBE_URL}">Subscribe by email</a></nav>
+<nav>{past}<a href="{root}about.html">{T["nav_about"]}</a> <a href="{root}changelog.html">{T["nav_changes"]}</a> <a href="{root}feed.xml">{T["nav_rss"]}</a> <a href="{SUBSCRIBE_URL}">{T["nav_subscribe"]}</a></nav>
 </header>
 <main>
 {body}
 </main>
-<footer class="site"><p>Chosen and written up by Claude. Quotes are checked word for word against the documents,
-but check the source before relying on anything. <a href="{root}about.html">About</a> ·
-{past_footer}<a href="{root}feed.xml">RSS</a> ·
-<a href="{ISSUE_URL}">Report a problem (GitHub issue)</a></p></footer>
+<footer class="site"><p>{T["site_footer"]} <a href="{root}about.html">{T["nav_about"]}</a> ·
+{past_footer}<a href="{root}feed.xml">{T["nav_rss"]}</a> ·
+<a href="{ISSUE_URL}">{T["report_problem"]}</a></p></footer>
 </body>
 </html>
 """
@@ -143,19 +141,19 @@ but check the source before relying on anything. <a href="{root}about.html">Abou
 
 def signup_form() -> str:
     return (f'<form class="signup" id="subscribe" action="{SUBSCRIBE_FORM_URL}" method="post">'
-            '<label for="bd-email">Get the daily email</label> '
+            f'<label for="bd-email">{T["signup_label"]}</label> '
             '<input type="email" name="email" id="bd-email" required autocomplete="email" '
-            'placeholder="you@example.com"> '
+            f'placeholder="{T["signup_placeholder"]}"> '
             '<input type="hidden" name="embed" value="1">'
-            f'<input type="hidden" name="tag" value="{e(config.SUBSCRIBE_TAG)}">'
-            '<button type="submit">Subscribe</button></form>')
+            f'<input type="hidden" name="tag" value="{e(T["name"])}">'
+            f'<button type="submit">{T["subscribe"]}</button></form>')
 
 
 def _pick_html(p: dict) -> str:
     line = " · ".join(x for x in (p.get("org"), p.get("vendor"), p.get("value"), p.get("authority")) if x)
-    bits = [f"Posted {e(p.get('posted_date'))}"]
+    bits = [T["posted"].format(date=e(p.get('posted_date')))]
     if p.get("award_number"):
-        bits.append(f"award {e(p['award_number'])}")
+        bits.append(T["award"].format(number=e(p['award_number'])))
     bits.append(f"“{e(p.get('title'))}”")
     out = [f'<article class="pick"><h2><span class="rank">{e(p.get("rank"))}.</span> {e(p.get("headline"))}</h2>',
            f'<p class="facts">{e(line)}</p>' if line else "",
@@ -164,10 +162,10 @@ def _pick_html(p: dict) -> str:
     for q in p.get("quotes") or []:
         src = e(FIGURE_SOURCE_NOTE) if q.get("added_by_code") else ""
         out.append(f'<blockquote><p>“{e(q.get("text"))}”</p><footer>— {e(q.get("where"))}{src}</footer></blockquote>')
-    links = [link(p.get("sam_link"), "SAM.gov notice")]
-    links += [link(d.get("url"), d.get("filename") or "document") for d in p.get("documents") or []]
+    links = [link(p.get("sam_link"), T["sam_notice"])]
+    links += [link(d.get("url"), d.get("filename") or T["document"]) for d in p.get("documents") or []]
     if p.get("more_documents"):
-        links.append(f"+{e(p['more_documents'])} more on SAM.gov")
+        links.append(T["more_documents"].format(n=e(p['more_documents'])))
     out.append(f'<p class="links">{" · ".join(links)}</p></article>')
     return "\n".join(x for x in out if x)
 
@@ -175,14 +173,14 @@ def _pick_html(p: dict) -> str:
 def _notices_html(rows: list[dict]) -> str:
     items = []
     for r in rows:
-        bits = [r.get("org"), r.get("title") or "(no title)", r.get("vendor"), r.get("value"), r.get("authority")]
-        star = '<span class="star" title="picked">★</span> ' if r.get("pick_rank") else ""
+        bits = [r.get("org"), r.get("title") or T["no_title"], r.get("vendor"), r.get("value"), r.get("authority")]
+        star = f'<span class="star" title="{T["star_title"]}">★</span> ' if r.get("pick_rank") else ""
         gist = f'<br><span class="gist">{e(r["gist"])}</span>' if r.get("gist") else ""
         items.append(f"<li>{star}" + " · ".join(e(b) for b in bits if b)
-                     + f" · {link(r.get('sam_link'), 'SAM.gov')}{gist}</li>")
+                     + f" · {link(r.get('sam_link'), T['sam_short'])}{gist}</li>")
     # issues sent before the one-line summaries existed (2026-10-21's) have no gists
     note = e(FIELDS_NOTE + (" " + GISTS_NOTE if any(r.get("gist") for r in rows) else ""))
-    return (f'<section class="notices"><h2>All new notices ({len(rows)})</h2>\n<ul>\n' + "\n".join(items)
+    return (f'<section class="notices"><h2>{T["all_notices_heading"].format(n=len(rows))}</h2>\n<ul>\n' + "\n".join(items)
             + f'\n</ul>\n<p class="note">{note}</p></section>')
 
 
@@ -193,25 +191,26 @@ def issue_content(entry: dict) -> str:
     w = entry.get("window") or {}
     parts = []
     if not picks:
-        parts.append(f"<p>Nothing WOAH-worthy today ({e(n)} new notice{'s' if n != 1 else ''} reviewed).</p>")
+        parts.append(f"<p>{T['site_nothing_today'].format(n=e(n), notices=notices(n))}</p>")
     parts += [_pick_html(p) for p in picks]
     if entry.get("notices"):
         parts.append(_notices_html(entry["notices"]))
     old = w.get("left_out_old")
-    parts.append(f'<p class="note">{e(n)} new notice{"s" if n != 1 else ""} reviewed (first collected '
-                 f'{e(w.get("from_label", "?"))} to {e(w.get("to_label", "?"))}'
-                 + (f"; {e(old)} older notice{'s' if old != 1 else ''} skipped" if old else "") + ").</p>")
+    skipped = T["skipped"].format(n=e(old), notices=notices(old)) if old else ""
+    parts.append('<p class="note">' + T["site_reviewed"].format(
+        n=e(n), notices=notices(n), from_label=e(w.get("from_label", "?")), to_label=e(w.get("to_label", "?")),
+        skipped=skipped) + "</p>")
     return "\n".join(parts)
 
 
 def issue_page(name: str, entry: dict, prev_name: str | None, next_name: str | None) -> str:
     nav = []
     if prev_name:
-        nav.append(f'<a href="{e(issue_slug(prev_name))}.html">← Older</a>')
+        nav.append(f'<a href="{e(issue_slug(prev_name))}.html">{T["older"]}</a>')
     if next_name:
-        nav.append(f'<a href="{e(issue_slug(next_name))}.html">Newer →</a>')
+        nav.append(f'<a href="{e(issue_slug(next_name))}.html">{T["newer"]}</a>')
     sent = _sent_label(entry)
-    head = (f'<p class="dateline">{e(_date_label(entry))}' + (f" · sent {e(sent)}" if sent else "") + "</p>"
+    head = (f'<p class="dateline">{e(_date_label(entry))}' + (T["sent"].format(when=e(sent)) if sent else "") + "</p>"
             f"<h1>{e(entry.get('subject'))}</h1>")
     body = (head + "\n" + issue_content(entry) + (f'\n<p class="pager">{" · ".join(nav)}</p>' if nav else "")
             + "\n" + signup_form())
@@ -224,10 +223,10 @@ def index_page(items: list[tuple[str, dict]]) -> str:
         n = len(entry.get("picks") or [])
         rows.append(f'<li><span class="date">{e(_date_label(entry))}</span> '
                     f'<a href="issues/{e(issue_slug(name))}.html">{e(entry.get("subject"))}</a> '
-                    f'<span class="count">{n} pick{"s" if n != 1 else ""}</span></li>')
-    lst = "<ul class=\"issues\">\n" + "\n".join(rows) + "\n</ul>" if rows else "<p>No emails yet.</p>"
+                    f'<span class="count">{T["picks_one" if n == 1 else "picks_many"].format(n=n)}</span></li>')
+    lst = "<ul class=\"issues\">\n" + "\n".join(rows) + "\n</ul>" if rows else f"<p>{T['index_empty']}</p>"
     body = (f"<h1>{e(TITLE)}</h1>\n<p class=\"lede\">{e(TAGLINE)}. "
-            f'<a href="about.html">About</a> · <a href="feed.xml">RSS feed</a></p>\n{signup_form()}\n{lst}')
+            f'<a href="about.html">{T["nav_about"]}</a> · <a href="feed.xml">{T["rss_feed"]}</a></p>\n{signup_form()}\n{lst}')
     return page(TITLE, body, home=True)
 
 
@@ -236,17 +235,16 @@ def about_page() -> str:
     # per pipeline step. No counts, models, thresholds or dollar amounts here:
     # they live in the linked files (tests/test_digest_site.py checks).
     src = f"{PROJECT_URL}/blob/main/src/federal_ja/digest"
-    body = f"""<h1>About {e(TITLE)}</h1>
-<p>Each email lists every new federal J&amp;A notice posted on SAM.gov, from the public
-<a href="{e(DATASET_URL)}">federal-ja-documents dataset</a>, with the most remarkable few picked out and written up by Claude.</p>
+    body = f"""<h1>{T["about_heading"].format(name=e(TITLE))}</h1>
+<p>{T["about_intro"].format(dataset_url=e(DATASET_URL))}</p>
 <ul>
-<li>Data: <a href="{e(DATASET_URL)}">{e(DATASET_LABEL)}</a></li>
-<li>Selection: <a href="{e(src)}/candidates.py">candidates.py</a></li>
-<li>Claude: <a href="{e(src)}/prompts.yaml">prompts.yaml</a></li>
-<li>Checks: <a href="{e(src)}/verify.py">verify.py</a></li>
-<li>Caveat: quotes are checked word for word against the documents, but AI can still misread a document; check the source before relying on anything.</li>
+<li>{T["about_data"].format(dataset_url=e(DATASET_URL), dataset_label=e(DATASET_LABEL))}</li>
+<li>{T["about_selection"].format(src=e(src))}</li>
+<li>{T["about_claude"].format(src=e(src))}</li>
+<li>{T["about_checks"].format(src=e(src))}</li>
+<li>{T["about_caveat"]}</li>
 </ul>"""
-    return page(f"About · {TITLE}", body)
+    return page(T["about_title"].format(name=TITLE), body)
 
 
 def changelog_entries() -> list[dict]:
@@ -264,19 +262,18 @@ def changelog_entries() -> list[dict]:
 def changelog_page() -> str:
     rows = []
     for x in changelog_entries():
-        more = f' {link(safe_url(x.get("link")), "Details")}' if safe_url(x.get("link")) else ""
+        more = f' {link(safe_url(x.get("link")), T["changes_details"])}' if safe_url(x.get("link")) else ""
         rows.append(f'<li><span class="date">{e(x["date"])} · {e(x["where"])}</span>'
                     f'<strong>{e(x["title"])}</strong><br>{e(x["text"])}{more}</li>')
-    body = (f"<h1>Changes</h1>\n<p>Changes to the fields the email, this site and the "
-            f'<a href="{e(DATASET_URL)}">dataset</a> show: what each change was and why, newest first.</p>\n'
+    body = (f"<h1>{T['changes_heading']}</h1>\n<p>{T['changes_intro'].format(dataset_url=e(DATASET_URL))}</p>\n"
             f'<ul class="issues">\n' + "\n".join(rows) + "\n</ul>")
-    return page(f"Changes · {TITLE}", body, description="Changes to the fields the J&A digest and its dataset show")
+    return page(T["changes_title"].format(name=TITLE), body, description=T["changes_description"].format(digest=T["name"]))
 
 
 def not_found_page() -> str:
     # served at any depth, so root-absolute links
-    return page(f"Not found · {TITLE}", '<h1>Not found</h1><p><a href="/index.html">Past emails</a></p>',
-                root="/")
+    return page(T["not_found_title"].format(name=TITLE),
+                f'<h1>{T["not_found"]}</h1><p><a href="/index.html">{T["nav_past"]}</a></p>', root="/")
 
 
 def feed_xml(items: list[tuple[str, dict]], now: datetime | None = None) -> str:
@@ -287,7 +284,7 @@ def feed_xml(items: list[tuple[str, dict]], now: datetime | None = None) -> str:
     out = ['<?xml version="1.0" encoding="UTF-8"?>',
            '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">', "<channel>",
            f"<title>{x(TITLE)}</title>", f"<link>{SITE_URL}/</link>",
-           f"<description>{x(TAGLINE)}. Check the source before relying on anything.</description>",
+           f"<description>{x(T['feed_description'].format(tagline=TAGLINE))}</description>",
            "<language>en-us</language>",
            f'<atom:link href="{SITE_URL}/feed.xml" rel="self" type="application/rss+xml"/>',
            f"<lastBuildDate>{format_datetime(built.astimezone(timezone.utc), usegmt=True)}</lastBuildDate>"]

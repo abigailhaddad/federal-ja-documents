@@ -1,4 +1,4 @@
-# Models and prompts for the daily "WOAH! J&As" email digest (federal_ja.digest).
+# Models and prompts for the daily "WOAH! J&As" email digest (federal_ja.digest), and its reader text (text:).
 # The code loads this file. Changing a prompt changes which notices get picked,
 # so give it a new version; every picks.json records the version it used.
 # <<CANDIDATES>> is filled in per run, after the cached instructions.
@@ -66,3 +66,103 @@ rank:
     Call the tool record_picks exactly once. If nothing is remarkable, call it with an empty picks list.
 
     CANDIDATES
+
+# text: every word a reader sees in the email (render.py; vendor and value labels in candidates.py; where a quote
+# came from in verify.py) and on the web archive and RSS feed (site.py). Not part of any prompt: editing it
+# needs no new version. The name is the Buttondown topic tag and the sign-up form's tag. Email values are
+# Markdown, site values HTML; {placeholders} are filled by the code (already escaped). A value that starts with
+# a space, ";" or "," is added to the text before it. tests/test_copy.py fails if a value is also typed into the
+# code or unused.
+text:
+  name: J&A digest
+  # the email
+  subject: "{prefix} — {day}: {top}"
+  subject_prefix: WOAH! J&As
+  subject_nothing: nothing WOAH-worthy
+  notice: notice
+  notices: notices
+  reviewed_today: "{n} new {notices} reviewed today (first collected {from_label} to {to_label}{skipped})."
+  skipped: "; {n} older {notices} skipped"
+  collected: "First collected {from_label} to {to_label}{skipped}."
+  footer: "---\n\nWritten with Claude. [How this is made]({site_url}/about) · [Code]({project_url})"
+  nothing_today: "Nothing WOAH-worthy today ({n} new {notices} reviewed). "
+  all_notices_heading: All new notices ({n})
+  no_title: (no title)
+  sam_short: SAM.gov
+  sam_notice: SAM.gov notice
+  fields_note: >-
+    Vendor, value and authority are shown only where the AI extraction found them with a quote checked against the
+    document; blank means not extracted yet or not stated, not none.
+  gists_note: The one-line summaries are AI-written from each notice's text and are not quote-checked.
+  figure_source: " (source of the figure above, quoted by the checks)"
+  posted: Posted {date}
+  award: award {number}
+  more_documents: +{n} more on SAM.gov
+  # vendor and value slots (candidates.py)
+  value_redacted: value redacted
+  value_blank_or_redacted: value blank or redacted
+  value_basis:
+    total_including_options: total incl. options
+    base_only: base period only
+    total_options_not_stated: total
+    modification_or_increase_amount: modification/increase
+    ceiling_or_maximum: ceiling
+    annual_or_per_period: per year/period
+  vendors_more: " and {n} more"
+  vendors_named: " ({n} firms named)"
+  vendor_one_of_several: "{vendor} (one of several firms listed)"
+  # where a quote came from (verify.py); description_page is also the name the notice description gets as a page
+  description_page: SAM.gov notice description
+  document: document
+  page_one: "{file}, p. {page}"
+  page_range: "{file}, pp. {first}-{last}"
+  machine_transcribed: " (machine-transcribed page)"
+  # the web archive and feed (site.py)
+  site_title: "Federal Data Stories: {name}"
+  tagline: >-
+    New federal J&As (justifications for contracts awarded without full and open competition) posted on SAM.gov,
+    all listed each morning, with the most remarkable few picked out and summarized by Claude
+  nav_past: Past emails
+  nav_about: About
+  nav_changes: Changes
+  nav_rss: RSS
+  nav_subscribe: Subscribe by email
+  site_footer: |-
+    Chosen and written up by Claude. Quotes are checked word for word against the documents,
+    but check the source before relying on anything.
+  report_problem: Report a problem (GitHub issue)
+  signup_label: Get the daily email
+  signup_placeholder: you@example.com
+  subscribe: Subscribe
+  star_title: picked
+  site_nothing_today: "Nothing WOAH-worthy today ({n} new {notices} reviewed)."
+  site_reviewed: "{n} new {notices} reviewed (first collected {from_label} to {to_label}{skipped})."
+  older: ← Older
+  newer: Newer →
+  sent: " · sent {when}"
+  picks_one: "{n} pick"
+  picks_many: "{n} picks"
+  index_empty: No emails yet.
+  rss_feed: RSS feed
+  about_title: About · {name}
+  about_heading: About {name}
+  about_intro: |-
+    Each email lists every new federal J&amp;A notice posted on SAM.gov, from the public
+    <a href="{dataset_url}">federal-ja-documents dataset</a>, with the most remarkable few picked out and written up by Claude.
+  about_data: "Data: <a href=\"{dataset_url}\">{dataset_label}</a>"
+  about_selection: "Selection: <a href=\"{src}/candidates.py\">candidates.py</a>"
+  about_claude: "Claude: <a href=\"{src}/prompts.yaml\">prompts.yaml</a>"
+  about_checks: "Checks: <a href=\"{src}/verify.py\">verify.py</a>"
+  about_caveat: >-
+    Caveat: quotes are checked word for word against the documents, but AI can still misread a document; check the
+    source before relying on anything.
+  changes_title: Changes · {name}
+  changes_heading: Changes
+  changes_intro: >-
+    Changes to the fields the email, this site and the <a href="{dataset_url}">dataset</a> show: what each change
+    was and why, newest first.
+  changes_description: Changes to the fields the {digest} and its dataset show
+  changes_details: Details
+  not_found_title: Not found · {name}
+  not_found: Not found
+  feed_description: "{tagline}. Check the source before relying on anything."

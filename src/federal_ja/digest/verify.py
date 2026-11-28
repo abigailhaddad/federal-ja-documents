@@ -35,6 +35,7 @@ import re
 from ..analysis.extract import amounts_in, looks_like_tier, name_in, value_in_quote
 from ..analysis.text import MIN_QUOTE_WORDS, Document, Page, clean_quote, display_quote, locate_quote, normalize
 from .candidates import DESCRIPTION_PAGE, Candidate, text_unreadable, value_label, vendor_label
+from .text import T
 
 MAX_PICKS = 5
 MAX_QUOTES = 2
@@ -155,17 +156,17 @@ def _page_label(cand: Candidate, pages: list[dict]) -> str:
     for p in cand.doc.pages:
         names.setdefault(p.resource_id, p.filename)
     first, last = pages[0], pages[-1]
-    fn = names.get(first["resource_id"], "document")
+    fn = names.get(first["resource_id"], T["document"])
     if fn == DESCRIPTION_PAGE:
         return DESCRIPTION_PAGE
     if first.get("page_number") is None:
         label = fn
     elif first is last or first["page_number"] == last.get("page_number"):
-        label = f"{fn}, p. {first['page_number']}"
+        label = T["page_one"].format(file=fn, page=first['page_number'])
     else:
-        label = f"{fn}, pp. {first['page_number']}-{last['page_number']}"
+        label = T["page_range"].format(file=fn, first=first['page_number'], last=last['page_number'])
     if any(p.get("text_source") == "transcription" for p in pages):
-        label += " (machine-transcribed page)"
+        label += T["machine_transcribed"]
     return label
 
 
