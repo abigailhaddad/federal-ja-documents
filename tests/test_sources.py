@@ -10,7 +10,7 @@ from federal_ja.collect.sources import (
 )
 
 HEADER = ["NoticeId", "Title", "Sol#", "Department/Ind.Agency", "Sub-Tier", "Office",
-          "PostedDate", "Type", "BaseType", "ArchiveType", "ArchiveDate", "AwardNumber",
+          "PostedDate", "Type", "BaseType", "ArchiveType", "ArchiveDate", "ResponseDeadLine", "AwardNumber",
           "Link", "Description"]
 
 
@@ -255,3 +255,11 @@ def test_special_notice_exclusions_carry_reason():
         ("missing_notice_id", "special_notice_title_match"),
         ("unparseable_posted_date", "special_notice_title_match"),
     ]
+
+
+def test_response_deadline_is_kept_and_not_fingerprinted():
+    a = row("n1", "2026-11-25 08:32:36", "Special Notice", Title="Notice of Intent to Sole Source",
+            ResponseDeadLine="2026-12-02T12:00:00-05:00")
+    res = collect_ja_notices([("active", make_csv([a]))], START)
+    assert res.notices["n1"]["response_deadline"] == "2026-12-02T12:00:00-05:00"
+    assert row_fingerprint(a) == row_fingerprint({**a, "ResponseDeadLine": "2026-12-09T12:00:00-05:00"})

@@ -37,6 +37,7 @@ collection_reason = "Why the notice is here: `justification_type` (its Type star
 base_type = "SAM CSV `BaseType`, as given."
 archive_type = "SAM CSV `ArchiveType`, as given (e.g. `auto15`, `auto30`, `autocustom`, `manual`)."
 archive_date = "SAM CSV `ArchiveDate`, as given."
+response_deadline = "SAM CSV `ResponseDeadLine`, as given (e.g. `2026-12-02T12:00:00-05:00`): when responses are due, for notices that ask for them (notices of intent to sole source). Empty on Justification notices. Collected from 2026-11-29; a notice not in a SAM file since then has null."
 naics_code = "SAM CSV `NaicsCode`: the NAICS code on the notice."
 classification_code = "SAM CSV `ClassificationCode`, as given."
 active = "SAM CSV `Active`: `Yes` or `No`."

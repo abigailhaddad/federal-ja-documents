@@ -23,7 +23,7 @@ LAYOUT_VERSION = "federal-ja-documents/v1"
 NOTICE_COLUMNS = [
     "notice_id", "sam_link", "title", "solicitation_number", "agency", "cgac",
     "sub_tier", "fpds_code", "office", "aac_code", "posted_date", "type",
-    "collection_reason", "base_type", "archive_type", "archive_date", "naics_code",
+    "collection_reason", "base_type", "archive_type", "archive_date", "response_deadline", "naics_code",
     "classification_code", "active", "award_number", "award_date",
     "award_amount", "awardee", "description", "csv_link", "source_file",
     "source_files", "row_fingerprint", "first_seen_at", "resources_status",

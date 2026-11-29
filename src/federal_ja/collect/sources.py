@@ -60,6 +60,10 @@ NOTICE_COLUMNS: dict[str, str] = {
     "BaseType": "base_type",
     "ArchiveType": "archive_type",
     "ArchiveDate": "archive_date",
+    # the date responses are due, when the notice asks for them (notices of intent to sole source; empty on
+    # Justification notices). Added 2026-11-29 for the digest email; not in FINGERPRINT_FIELDS, so a changed
+    # deadline does not re-check the attachments.
+    "ResponseDeadLine": "response_deadline",
     "NaicsCode": "naics_code",
     "ClassificationCode": "classification_code",
     "Active": "active",
