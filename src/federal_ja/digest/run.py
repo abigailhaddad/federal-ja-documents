@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from ..analysis import llm
 from . import archive as ar, buttondown, model, render, state as st, verify
 from .candidates import DatasetReader, build_candidates, select_candidates
 
@@ -286,7 +287,20 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
     gists, gists_dropped = verify.verify_gists({k: v.get("gist") for k, v in scores.items()},
                                                {c.notice_id: c for c in cands})
     report["gists_dropped"] = gists_dropped
-    subject = render.subject(picks, as_of)
+    # the subject (2026-11-29): one Haiku call for the top kept pick, checked like a headline; any failure (cap,
+    # model error, every option too long or failing a check) falls back to the headline shortened at a word
+    written = None
+    if picks:
+        top = picks[0]
+        try:
+            options = model.subject_options(top, by_id[top["notice_id"]], budget, call_fn,
+                                            max_chars=render.subject_room(), prefix=render.subject_prefix())
+            written, turned_down = verify.choose_subject(options, top, by_id[top["notice_id"]],
+                                                         render.subject_room())
+            report["subject_model"] = {"options": options, "chosen": written, "turned_down": turned_down}
+        except (model.CapError, llm.ModelError) as exc:
+            report["subject_model"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+    subject = render.subject(picks, as_of, written)
     body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists, date_et=today_et)
     report["subject"], report["body"] = subject, body
     report["spent_usd"] = round(budget["spent"], 4)

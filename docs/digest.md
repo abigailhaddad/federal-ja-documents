@@ -19,8 +19,12 @@ one, and the checked one-line summary; by value. A pick is not repeated in the
 list, and no heading carries a count. The web archive's list still shows every
 notice, picks starred, under "All new notices (N)".
 
-Subject: "WOAH! J&As: " and the top pick's headline, cut at a word to at most
-70 characters (`render.SUBJECT_MAX_CHARS`); until 2026-11-28 it was
+Subject: "WOAH! J&As: " and a short subject for the top pick in the form
+"who did what + the striking fact", at most 70 characters in all
+(`render.SUBJECT_MAX_CHARS`), written by one Claude Haiku call and checked
+like a headline (step 3 and Checks below). When no option fits and passes,
+the subject is the top pick's headline cut at a word to 70 characters. Until
+2026-11-28 it was
 "WOAH! J&As — Nov 28: " and the whole headline (about 100 characters on
 average, up to 142).
 
@@ -83,6 +87,14 @@ the same day's extraction run, which the digest waits for.
    and a revised version), they share a 1.5 times larger budget so each
    version's opening pages are seen; the prompt asks for the latest
    version's figures.
+3. **Subject** (2026-11-29; when there is a pick): one Claude Haiku 5.5 call
+   sees only the top kept pick's checked headline, why and quotes and its
+   agency, title, vendor, value and authority, and returns three subjects,
+   longest first (Haiku can't count characters reliably). The code takes the
+   first that fits and passes the checks. The prompt says not to make a
+   proposal sound done: keep "to", "plans to" or "proposes" when the pick
+   does. A failed call, the spend cap, or no passing option falls back to
+   the headline cut at a word.
 
 The rubric (in `prompts.yaml`): very large dollar values or extensions;
 candid admissions of agency dysfunction (staff losses, deferred resignation,
@@ -140,6 +152,12 @@ to pick fewer, or none, rather than pad.
   Contract", one for "the document does not state"). The email's note that
   the summaries are "not quote-checked" was removed then; the web archive
   keeps it, since its older issues show unchecked gists.
+* **Subject** (2026-11-29): the Haiku subject must fit in 70 characters with
+  the prefix and pass the same dollar-figure and number checks as a headline
+  (number words included), plus the one-line summaries' names check and
+  banned phrases. The first option that passes is used; otherwise the
+  headline cut at a word. The options, the one chosen and the reasons the
+  others were turned down are in `picks.json` (`subject_model`).
 * **Summary line:** vendor, value and authority come from the extraction's
   quote-checked fields when there is a row; otherwise the model's, only if
   found in the text (a value only if it is an amount in a verified quote).
@@ -292,7 +310,8 @@ triggers only fire for the workflow file on the default branch.
 In the 7-day backtest ([`digest_samples/`](digest_samples/README.md)): $0.01-0.14
 a day, $0.10 on average, almost all of it the one Sonnet ranking call (about
 40,000 input tokens for 20 candidates, 750-1,700 output tokens); the Haiku
-screen costs under a cent per 40 candidates. `--max-usd` (default 0.35) caps a
+screen costs under a cent per 40 candidates, and the Haiku subject call about
+$0.0001-0.0003 (about 1,550 input and 100 output tokens). `--max-usd` (default 0.35) caps a
 run: before each call the worst case (estimated input plus the full output
 allowance) is checked against what is left, the ranking shortlist is cut until
 it fits, and if even five candidates do not fit the run stops and sends

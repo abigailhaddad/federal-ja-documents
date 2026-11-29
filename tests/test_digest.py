@@ -904,7 +904,7 @@ def test_checked_facts_come_from_the_published_columns_and_reach_the_card():
     assert "Checked facts (each read from this document and checked against it): GAO protests: B-424920" in line
     # a row with none of the columns (before 2026-11-11, or nothing found) adds nothing
     assert checked_facts({"ceiling_prior_usd": float("nan")}) == {}
-    assert "CHECKED FACTS" in model.CONFIG["rank"]["prompt"] and model.VERSION.endswith("digest3")
+    assert "CHECKED FACTS" in model.CONFIG["rank"]["prompt"] and int(model.VERSION.rsplit("digest", 1)[1]) >= 3
 
 
 def test_footer_is_exactly_one_line():

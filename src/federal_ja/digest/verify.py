@@ -36,6 +36,11 @@
   notice's text, metadata or attachment file names (or be one of the
   ``ABBREV`` acronyms whose long form appears); none of the ``GIST_BANNED`` phrases. A gist that
   fails is left out; the notice's line stays.
+* SUBJECT (2026-11-29): the model's short subject for the top kept pick must
+  fit the room left after the brand prefix and pass the headline's number
+  checks plus the gist's names check and banned phrases (``check_subject``);
+  ``choose_subject`` takes the first option that does, else the email falls
+  back to the headline shortened at a word.
 * Vendor, value and authority for the summary line: the extraction's
   quote-checked fields first; the model's own only if found in the text (the
   value only if it is an amount in a verified quote).
@@ -292,14 +297,49 @@ def check_gist(gist: str, c: Candidate) -> list[str]:
     n = len(gist.split())
     if n > GIST_MAX_WORDS:
         problems.append(f"longer than {GIST_MAX_WORDS} words ({n})")
+    return problems + _names_and_phrasing(gist, haystack)
+
+
+def _names_and_phrasing(text: str, haystack: str) -> list[str]:
+    """The gist check's names rule (every capitalized word after the first is in the notice) and banned phrases."""
+    problems = []
     low = haystack.casefold()
-    missing = [w for w in names_in(normalize(gist)) if not name_in_source(w, low)]
+    missing = [w for w in names_in(normalize(text)) if not name_in_source(w, low)]
     if missing:
         problems.append(f"names not in the notice: {missing}")
-    b = GIST_BANNED.search(gist)
+    b = GIST_BANNED.search(text)
     if b:
         problems.append(f"banned phrasing: {b.group(0)!r}")
     return problems
+
+
+def check_subject(text: str, pick: dict, c: Candidate) -> list[str]:
+    """Problems with a model-written subject for a kept pick (empty list = fine), 2026-11-29: the headline's checks
+    (dollar figures against the pick's verified quotes and the extraction's checked value; other numbers, number
+    words included, in the notice's text or metadata) plus the gist check's names rule and banned phrases."""
+    vt = c.doc.verification_text()
+    files = " ".join(sorted({p.filename for p in c.doc.pages if p.filename}))
+    problems = check_text(text, _amount_sources(pick.get("quotes") or [], c.extraction or {}),
+                          normalize(vt + " " + _meta_text(c)))
+    name_hay = normalize(vt + " " + _meta_text(c) + " " + files + " " + _LINE_WRAP_HYPHEN.sub("", vt))
+    return problems + _names_and_phrasing(text, name_hay)
+
+
+def choose_subject(options: list, pick: dict, c: Candidate, max_chars: int) -> tuple[str | None, list[dict]]:
+    """(the first option that is at most max_chars long and passes check_subject, or None; the options turned down
+    with reasons). The model is asked for its options longest first."""
+    turned_down = []
+    for o in options or []:
+        o = " ".join(str(o or "").split()).rstrip(".")
+        if not o:
+            continue
+        problems = check_subject(o, pick, c)
+        if len(o) > max_chars:
+            problems.insert(0, f"longer than {max_chars} characters ({len(o)})")
+        if not problems:
+            return o, turned_down
+        turned_down.append({"value": o, "reason": "; ".join(problems)})
+    return None, turned_down
 
 
 def verify_gists(gists: dict, cands: dict[str, Candidate]) -> tuple[dict, list[dict]]:

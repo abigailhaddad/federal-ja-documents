@@ -66,6 +66,11 @@ RANK_SCHEMA = {
             "authority": {"type": "string"}}}}}}
 
 
+SUBJECT_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["options"],
+    "properties": {"options": {"type": "array", "items": {"type": "string"}}}}
+
+
 class CapError(RuntimeError):
     """The next call could exceed the spend cap."""
 
@@ -178,9 +183,10 @@ def est_cost(model: str, prompt_chars: int, max_tokens: int) -> float:
     return llm.cost_usd(model, inp, max_tokens) or 0.0
 
 
-def _call(stage: str, cards: list[str], schema: dict, tool: str, budget: dict, call_fn) -> tuple[dict, dict]:
+def _call(stage: str, cards: list[str], schema: dict, tool: str, budget: dict, call_fn,
+          prompt: str | None = None) -> tuple[dict, dict]:
     cfg = CONFIG[stage]
-    instructions = cfg["prompt"] + "\n\n"
+    instructions = (prompt or cfg["prompt"]) + "\n\n"
     rest = "\n\n".join(cards)
     worst = est_cost(cfg["model"], len(instructions) + len(rest), cfg["max_tokens"])
     if budget["spent"] + worst > budget["max_usd"]:
@@ -234,3 +240,30 @@ def rank(cands: list[Candidate], budget: dict, call_fn=None, min_keep: int = 5) 
         sent = sent[:-1]
     raw, _ = _call("rank", cards, RANK_SCHEMA, "record_picks", budget, call_fn)
     return raw, sent
+
+
+def subject_card(pick: dict, c: Candidate) -> str:
+    """What the subject model sees: the kept pick's checked text only (headline, why, verified quotes) and the
+    summary-line fields, so a subject can say nothing the pick does not."""
+    m = c.meta
+    org = " / ".join(x for x in (m.get("agency"), m.get("sub_tier"), m.get("office")) if x)
+    lines = [f"Headline: {pick.get('headline') or ''}", f"Why: {pick.get('why') or ''}", f"Agency: {org}",
+             f"Title on SAM.gov: {m.get('title') or ''}", f"Vendor: {pick.get('vendor') or ''}",
+             f"Value: {pick.get('value') or ''}", f"Authority: {pick.get('authority') or ''}"]
+    lines += [f"Quote {i}: {q['text']}" for i, q in enumerate(pick.get("quotes") or [], 1)]
+    return "\n".join(lines)
+
+
+def subject_options(pick: dict, c: Candidate, budget: dict, call_fn=None, *, max_chars: int,
+                    prefix: str) -> list[str]:
+    """One cheap call (the subject: stage, Haiku) for the top kept pick: up to three subjects, longest first,
+    without the prefix. verify.choose_subject decides which, if any, is used."""
+    call_fn = call_fn or llm.call
+    prompt = CONFIG["subject"]["prompt"].replace("<<MAX>>", str(max_chars)).replace("<<PREFIX>>", prefix)
+    raw, _ = _call("subject", [subject_card(pick, c)], SUBJECT_SCHEMA, "record_subject", budget, call_fn,
+                   prompt=prompt)
+    out = []
+    for o in (raw or {}).get("options") or []:
+        o = " ".join(str(o or "").split())
+        out.append(o[len(prefix):].strip() if o.startswith(prefix) else o)
+    return out

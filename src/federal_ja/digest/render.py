@@ -46,10 +46,23 @@ def _shorten(s: str, n: int) -> str:
     return " ".join(words).rstrip(",;:—–-") + "\u2026"
 
 
-def subject(picks: list[dict], when: datetime) -> str:
-    """'WOAH! J&As: <the top pick's headline>' (2026-11-29 draft: no date, since the email's own date shows it,
-    and the headline shortened at a word so the subject stays under subject_max_chars)."""
+def subject_room() -> int:
+    """Characters left for the model-written part once the brand prefix is in place."""
+    return SUBJECT_MAX_CHARS - len(T["subject"].format(prefix=PREFIX, day="", top=""))
+
+
+def subject_prefix() -> str:
+    """The subject up to the model-written part ('WOAH! J&As: ')."""
+    return T["subject"].format(prefix=PREFIX, day="", top="")
+
+
+def subject(picks: list[dict], when: datetime, written: str | None = None) -> str:
+    """'WOAH! J&As: <short subject>' (2026-11-29 draft: no date, since the email's own date shows it). ``written``
+    is the model's short subject for the top pick, already checked (verify.choose_subject); without one, the top
+    pick's headline shortened at a word so the subject stays under SUBJECT_MAX_CHARS."""
     top = picks[0]["headline"].rstrip(".") if picks else T["subject_nothing"]
+    if picks and written and len(written) <= subject_room():
+        top = written
     full = T["subject"].format(prefix=PREFIX, day=day_label(when), top=top)
     return _shorten(full, SUBJECT_MAX_CHARS)
 

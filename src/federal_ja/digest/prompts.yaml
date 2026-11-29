@@ -2,7 +2,7 @@
 # The code loads this file. Changing a prompt changes which notices get picked,
 # so give it a new version; every picks.json records the version it used.
 # <<CANDIDATES>> is filled in per run, after the cached instructions.
-version: 2026-11-11.digest3
+version: 2026-11-29.digest4
 
 # Stage 1 (only when there are more candidates than the shortlist): a cheap
 # screen that scores every candidate from a short excerpt.
@@ -67,6 +67,34 @@ rank:
 
     CANDIDATES
 
+# Stage 3 (2026-11-29): the email subject, written for the top pick AFTER the checks (verify.py), from that pick's
+# checked headline, why and quotes only. The owner chose this format ("who did what + the striking fact") from four
+# tried on the top picks of the 8 digests sent Nov 17-28. The code adds "<subject_prefix>: " in front, takes
+# the first option that fits render.SUBJECT_MAX_CHARS and passes verify.check_subject, and otherwise falls back to
+# the headline shortened at a word. <<MAX>> and <<PREFIX>> are filled in by the code. Haiku cannot count
+# characters, so it is asked for three options, longest to shortest.
+subject:
+  model: claude-haiku-5-5
+  max_tokens: 400
+  prompt: |-
+    You write the email subject line for "WOAH! J&As", a daily email about U.S. federal sole-source justification notices (J&As) posted on SAM.gov. The code puts "<<PREFIX>>" in front of what you write, so write ONLY the rest.
+
+    Rules:
+    - At most <<MAX>> characters, counting spaces. Shorter is fine.
+    - No date. No emoji. No hype words ("shocking", "massive", "whoa", "stunning"). No question marks or exclamation marks.
+    - Use only facts in the PICK below. Do not add anything from outside knowledge.
+    - Keep the document's own strength of language: "may" is not "will", "delayed" is not "cancelled".
+    - Do not make a proposal sound done. A J&A or notice of intent usually justifies an action the agency plans or proposes; when the PICK says the agency is "to" do something, "plans to", "proposes", "intends to" or "would", keep that ("NNSA to extend Sandia contract", not "NNSA extends Sandia contract"). Write it as done only if the PICK says it was done.
+    - Any number or dollar figure must be copied from the PICK. You may shorten a dollar figure ("$63,550,000,000" may become "$63.55B" or "$63.6B"), but never add, total or convert figures. Do not write a number the PICK does not state.
+    - Use names and abbreviations only as the PICK writes them (e.g. "DLA", "NNSA", "Navy").
+    - Plain words, sentence case, no ending period.
+
+    Format: say who (the agency) did or plans to do what, then the one fact that makes this notice remarkable (a dollar figure, a length, a stated cause, an admission). Pattern: '<Agency> <verb> <what>, <striking fact>'. Example shape: 'Agency to extend X contract, adding $1.2B'.
+
+    Give THREE options, from longest to shortest, each a complete subject in this format. The first may be up to <<MAX>> characters; make the last clearly short (about 40 characters). Every option must keep the one most remarkable fact. The code uses the first option that fits and passes its checks.
+
+    PICK
+
 # text: every word a reader sees in the email (render.py; vendor and value labels in candidates.py; where a quote
 # came from in verify.py) and on the web archive and RSS feed (site.py). Not part of any prompt: editing it
 # needs no new version. The name is the Buttondown topic tag and the sign-up form's tag. Email values are
@@ -76,7 +104,8 @@ rank:
 text:
   name: J&A digest
   # the email
-  # the subject: the brand and the top pick's headline, shortened at a word to render.SUBJECT_MAX_CHARS
+  # the subject: the brand and a model-written short subject for the top pick (the subject: stage above), or, when
+  # none of its options fits render.SUBJECT_MAX_CHARS and passes the checks, the top pick's headline shortened at a word
   subject: "{prefix}: {top}"
   subject_prefix: WOAH! J&As
   subject_nothing: nothing WOAH-worthy
