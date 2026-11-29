@@ -144,3 +144,28 @@ jobs:
     if: needs.digest.outputs.sent == 'true'
     uses: ./.github/workflows/deploy-site.yml
     secrets: inherit
+
+  # A failed or cancelled automatic run (schedule, workflow_run) or real-send manual run opens an issue, or
+  # comments on the open one with the same title (2026-11-28, copied from ota-watch). That includes the
+  # empty-weekday check (run.py exits 2 when a weekday brought no new notices) and a failed site deploy after a
+  # send. Manual dry runs never open issues.
+  notify:
+    needs: [digest, site]
+    if: >-
+      ${{ always() &&
+      (needs.digest.result == 'failure' || needs.digest.result == 'cancelled' ||
+       needs.site.result == 'failure' || needs.site.result == 'cancelled') &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_run' ||
+       (github.event_name == 'workflow_dispatch' && inputs.dry_run == false)) }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or comment on issue on failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Daily digest email run failed"
+          body="Run digest=${{ needs.digest.result }} site=${{ needs.site.result }}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          num=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number -q '.[0].number')
+          if [ -n "$num" ]; then gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"; else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi

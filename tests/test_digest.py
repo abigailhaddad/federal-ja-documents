@@ -910,3 +910,25 @@ def test_footer_is_exactly_one_line():
     for b in (render.body([], {}, 3, {"from_label": "a", "to_label": "b", "left_out_old": 2}),):
         assert b.rstrip("\n").splitlines()[-1] == lines[0]
         assert "3 new notices reviewed" in b and "First collected a to b; 2 older notices skipped." in b
+
+
+def test_digest_workflow_opens_an_issue_when_an_automatic_or_real_send_run_fails():
+    # 2026-11-28: a failed digest run (including the empty-weekday exit 2) or a failed site deploy after a send
+    # used to fail silently; the notify job (copied from ota-watch) opens or comments on an issue. Manual dry runs
+    # never do.
+    import yaml
+    from pathlib import Path
+    wf = yaml.safe_load((Path(__file__).resolve().parent.parent / ".github/workflows/digest.yml").read_text())
+    n = wf["jobs"]["notify"]
+    assert n["needs"] == ["digest", "site"] and n["permissions"] == {"issues": "write"}
+    cond = " ".join(n["if"].split())
+    assert cond.startswith("${{ always() &&")
+    for part in ("needs.digest.result == 'failure'", "needs.digest.result == 'cancelled'",
+                 "needs.site.result == 'failure'", "needs.site.result == 'cancelled'",
+                 "github.event_name == 'schedule'", "github.event_name == 'workflow_run'",
+                 "(github.event_name == 'workflow_dispatch' && inputs.dry_run == false)"):
+        assert part in cond
+    run = n["steps"][0]["run"]
+    assert "gh issue list" in run and "gh issue comment" in run and "gh issue create" in run
+    # no other job's permissions were narrowed by adding it
+    assert "permissions" not in wf and all("permissions" not in j for k, j in wf["jobs"].items() if k != "notify")
