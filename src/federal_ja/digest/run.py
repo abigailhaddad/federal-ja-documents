@@ -237,8 +237,10 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         days = working_days(after, today_et)
         if days:
             report["not_sent"] = (f"no new notices since {after.isoformat()}, though the window covers "
-                                  f"{len(days)} working day(s) ({', '.join(d.isoformat() for d in days)}); check "
-                                  "the collection. Nothing sent, state unchanged.")
+                                  f"{len(days)} working day(s) ({', '.join(d.isoformat() for d in days)}); "
+                                  + (f"{info['in_window']} notice(s) first seen in the window were all excluded "
+                                     f"({info['excluded']}); " if info["in_window"] else "")
+                                  + "check the collection. Nothing sent, state unchanged.")
             (a.out / "digest.md").write_text(f"(not sent: {report['not_sent']})\n")
             print(f"NOT SENT: {report['not_sent']}", file=sys.stderr)
             return 2

@@ -8,6 +8,21 @@
 # with a count where there is one), link (the pull request or commit).
 
 entries:
+  - date: "2026-11-28"
+    where: "Email and website"
+    title: "One-line summaries are checked; number words count as numbers"
+    text: >-
+      The one-line summary under each notice in the list is now checked against the notice before it is
+      printed: at most 25 words; every number and dollar figure must appear in the notice; every
+      capitalized name or acronym after the first word must appear in the notice's text, details or
+      attachment file names; and hype or "the document does not say" phrasing is not allowed. A summary
+      that fails is left out and the notice stays in the list. Run on the 690 summaries in the 34 emails
+      sent from Oct 21 to Nov 28, 25 would have been left out. The email no longer says the summaries are
+      not quote-checked. The headline and "why" checks now treat number words and ordinals ("Eighty-nine",
+      "fifth") as numbers that must appear in the notice, and a number must match a whole number in the
+      notice ("24" no longer matches "2024").
+    link: "https://github.com/abigailhaddad/federal-ja-documents/blob/main/docs/digest.md"
+
   - date: "2026-11-12"
     where: "Dataset"
     title: "Six fields no longer published; extension counts only where stated"

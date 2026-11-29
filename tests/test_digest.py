@@ -471,6 +471,13 @@ def test_empty_weekday_sends_nothing_keeps_the_state_and_fails(tmp_path, monkeyp
     rep = json.loads((tmp_path / "out" / "picks.json").read_text())
     assert "1 working day(s) (2026-11-23)" in rep["not_sent"] and not rep.get("sent")
     assert (tmp_path / "out" / "digest.md").read_text().startswith("(not sent: no new notices since")
+    assert "excluded" not in rep["not_sent"]
+    # notices first seen in the window but all excluded (here: posted long ago) also fail, and the reason says so
+    monkeypatch.setattr(FakeReader, "NOTICES", [notice("old", "2026-11-23T20:00:00+00:00", "2026-01-05 10:00:00")])
+    assert _at(tmp_path, ok, "2026-11-24", picks=[]) == 2
+    assert sent == [] and json.loads((tmp_path / "state.json").read_text()) == before
+    rep = json.loads((tmp_path / "out" / "picks.json").read_text())
+    assert "1 notice(s) first seen in the window were all excluded ({'posted_more_than_" in rep["not_sent"]
     # the next run covers the same window and sends once the notices are there
     monkeypatch.setattr(FakeReader, "NOTICES", [notice(f"n{i}", "2026-11-25T06:30:00+00:00", "2026-11-24 10:00:00")
                                                 for i in range(1, 6)])
