@@ -614,7 +614,61 @@ def test_all_notices_shows_gist_under_each_line():
     assert out.splitlines()[i + 1].strip() == "Bridge while a protest of the follow-on is resolved."
     lb = out.splitlines().index(next(l for l in out.splitlines() if "Spare parts" in l))
     assert not out.splitlines()[lb + 1].strip().startswith("Bridge")
-    assert "not quote-checked" in out
+    # 2026-11-28: every gist the email prints is checked (verify.check_gist), so the "not quote-checked" note
+    # is gone from the email; the web archive keeps it for gists from before the check
+    assert "not quote-checked" not in out
+    assert render.GISTS_NOTE not in out
+
+
+def test_gist_check_names_numbers_length_and_banned_phrases():
+    # 2026-11-28: the screen model's gists went into the email unchecked. Now each one is checked like
+    # federal-register's "what it does" sentence (fr_ai/classify.py check_pick).
+    c = candidate()
+    ok = "Bridge with Optum because the agency lost its contracting staff to the Deferred Resignation Program."
+    assert verify.check_gist(ok, c) == []
+    assert verify.check_gist("Sole-source to Optum after four extensions since 2024.", c) == []
+    # names: every capitalized word or acronym after the first must be in the notice (text, metadata, file names)
+    assert verify.check_gist("Bridge with Optum under the VA SAC Frederick office.", c) == []    # metadata
+    assert verify.check_gist("Bridge for JA work.", c) == []                                    # file name
+    p = verify.check_gist("Bridge with Accenture while a protest is resolved.", c)
+    assert p == ["names not in the notice: ['Accenture']"]
+    assert verify.check_gist("Bridge under a new IDIQ.", c) == ["names not in the notice: ['IDIQ']"]
+    long_form = candidate("n2", desc="An indefinite delivery contract with the original equipment manufacturer.")
+    assert verify.check_gist("Bridge under a new IDIQ from the OEM.", long_form) == []
+    assert verify.check_gist("Bridge in the U.S. and United States for January.", c) == []     # allowed names
+    # numbers: digits and number words must be in the notice; dollar figures must match an amount in it
+    assert verify.check_gist("Eighty-nine day bridge with Optum.", c) == ["number 'Eighty-nine' not in the notice"]
+    assert verify.check_gist("Bridge extended 7 times.", c) == ["number '7' not in the notice"]
+    assert verify.check_gist("Optum services worth $29 billion.", c) == []
+    assert verify.check_gist("Optum services worth $31 billion.", c) == ["unsupported dollar figure '$31 billion'"]
+    # length and banned phrasing
+    p = verify.check_gist(" ".join(["word"] * 26), c)
+    assert p == [f"longer than {verify.GIST_MAX_WORDS} words (26)"]
+    assert verify.check_gist("A remarkable bridge with Optum.", c) == ["banned phrasing: 'remarkable'"]
+    assert verify.check_gist("Bridge with Optum; the document does not state why.", c) == [
+        "banned phrasing: 'the document does not'"]
+    # verify_gists keeps the good ones and reports the rest
+    kept, dropped = verify.verify_gists({"n1": "Bridge with Accenture.", "n9": "Not a candidate.", "n3": ""},
+                                        {"n1": c})
+    assert kept == {} and dropped == [{"notice_id": "n1", "what": "gist", "value": "Bridge with Accenture.",
+                                       "reason": "names not in the notice: ['Accenture']"}]
+
+
+def test_a_failed_gist_is_left_out_of_the_email_and_archive_but_the_line_stays(tmp_path):
+    def call(prompt, *, schema, tool_name, model, max_tokens, effort, timeout):
+        if tool_name == "record_scores":
+            return {"scores": [{"notice_id": "n1", "score": 3, "reason": "r",
+                                "gist": "Bridge with Accenture while a protest is resolved."}]}, {"cost_usd": 0.0}
+        return {"picks": []}, {"cost_usd": 0.0}
+    assert digest_run.run(args(tmp_path, "--dry-run"), reader_factory=FakeReader, revision_fn=lambda: "rev1",
+                          call_fn=call, send_fn=None, recent_fn=lambda: [], now=NOW) == 0
+    out = tmp_path / "out"
+    rep = json.loads((out / "picks.json").read_text())
+    assert rep["gists_dropped"][0]["reason"] == "names not in the notice: ['Accenture']"
+    md = (out / "digest.md").read_text()
+    assert "Accenture" not in md and "[SAM.gov](https://sam.gov/opp/n1/view)" in md
+    entry = json.loads((out / "archive_entry.json").read_text())
+    assert entry["notices"][0]["notice_id"] == "n1" and entry["notices"][0]["gist"] is None
 
 
 def test_scheduled_publish_date_7am_eastern():

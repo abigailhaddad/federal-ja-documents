@@ -155,8 +155,10 @@ def all_notices(cands: list[Candidate], picks: list[dict], gists: dict | None = 
 
 
 FIELDS_NOTE = T["fields_note"]
+# The web archive only (site.py), which also shows gists from before they were checked. The email dropped this
+# note on 2026-11-28, when every gist it prints started going through verify.check_gist.
 GISTS_NOTE = T["gists_note"]
-NOTICES_NOTE = f"*{FIELDS_NOTE} {GISTS_NOTE}*"
+NOTICES_NOTE = f"*{FIELDS_NOTE}*"
 
 
 def pick_view(p: dict, c: Candidate) -> dict:

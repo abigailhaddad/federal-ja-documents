@@ -244,20 +244,25 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
     window = {"from_label": _label(after) if after else "the start", "to_label": _label(new_wm or until or as_of),
               "left_out_old": sum(v for k, v in info["excluded"].items() if k.startswith("posted_more_than")),
               "max_age_days": a.max_age_days}
+    # the screen model's one-line gists, checked like the picks' text (verify.check_gist; 2026-11-28): one that
+    # fails is left out, its notice's line stays
+    gists, gists_dropped = verify.verify_gists({k: v.get("gist") for k, v in scores.items()},
+                                               {c.notice_id: c for c in cands})
+    report["gists_dropped"] = gists_dropped
     subject = render.subject(picks, as_of)
-    body = render.body(picks, by_id, len(cands), window, all_cands=cands,
-                       gists={k: v.get("gist") for k, v in scores.items()})
+    body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists)
     report["subject"], report["body"] = subject, body
     report["spent_usd"] = round(budget["spent"], 4)
     (a.out / "digest.md").write_text(f"# {subject}\n\n{body}")
     entry = ar.make_entry(subject=subject, body=body, date_et=today_et, sent_at=None, email_id=None, email_url=None,
                           dataset_revision=rev, digest_version=model.VERSION, notices_reviewed=len(cands),
                           window=window, picks=[render.pick_view(p, by_id[p["notice_id"]]) for p in picks],
-                          notices=render.notice_rows(cands, picks, {k: v.get("gist") for k, v in scores.items()}))
+                          notices=render.notice_rows(cands, picks, gists))
     # written on every run for previews; it reaches the public archive only
     # after a successful send (below)
     (a.out / "archive_entry.json").write_text(json.dumps(entry, indent=1, ensure_ascii=False))
     print(json.dumps({"subject": subject, "picks": len(picks), "dropped": len(dropped),
+                      "gists_dropped": len(gists_dropped),
                       "spent_usd": report["spent_usd"]}), file=sys.stderr)
 
     if not a.send:

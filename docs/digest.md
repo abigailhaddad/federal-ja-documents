@@ -106,9 +106,27 @@ to pick fewer, or none, rather than pad.
   looks for a sentence of the document that contains a matching amount (not
   approval-threshold language) and adds it as a quote, marked "source of the
   figure above, quoted by the checks"; if there is none, the figure fails.
-* **Other numbers** (digits) in the headline and "why" must appear in the
-  notice's text or metadata.
+* **Other numbers** in the headline and "why" must appear whole in the
+  notice's text or metadata ("24" is not found in "2024"). Since 2026-11-28
+  number words and ordinals count too: "one" to "twenty", "first" to
+  "twentieth", the tens, "dozen" and hyphenated ones like "Eighty-nine" are
+  turned into digits, in the model's text and the notice's, before matching.
 * A "why" sentence that fails is removed; a failing headline drops the pick.
+* **One-line summaries** (the gist under each notice in the list, written by
+  the screen model) are checked since 2026-11-28 (`check_gist`, the same kind
+  of check as federal-register's "what it does" sentence): at most 25 words;
+  dollar figures and other numbers as above, against every amount in the
+  notice; every capitalized word or acronym after the first must appear in the
+  notice's text, metadata or attachment file names (a few contracting acronyms,
+  such as IDIQ and OEM, pass when their long form appears); none of a list of
+  hype and "the document does not say" phrases. A gist that fails is left out
+  and its notice's line stays; `picks.json` lists it under `gists_dropped`. On
+  the 690 gists of the 34 digests sent before the check (re-checked against
+  the notices at dataset commit 74a99ba), 25 would have failed
+  (24 for a name not in the notice, such as "IDIQ" for an "Indefinite Quantity
+  Contract", one for "the document does not state"). The email's note that
+  the summaries are "not quote-checked" was removed then; the web archive
+  keeps it, since its older issues show unchecked gists.
 * **Summary line:** vendor, value and authority come from the extraction's
   quote-checked fields when there is a row; otherwise the model's, only if
   found in the text (a value only if it is an amount in a verified quote).

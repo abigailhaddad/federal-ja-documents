@@ -27,6 +27,15 @@
   model's text and in the notice's (2026-11-28).
 * A "why" sentence that fails a check is removed; a headline that fails, or a
   "why" with no sentence left, drops the pick.
+* GISTS (the one-line summary under each notice in the list, written by the
+  screen model; 2026-11-28, the same kind of check as federal-register's
+  "what it does" sentence, fr_ai/classify.py check_pick): at most
+  ``GIST_MAX_WORDS`` (25) words; dollar figures and other numbers checked as
+  above, against every amount in the notice's text; every capitalized word or
+  acronym after the first word (the names it asserts) must appear in the
+  notice's text, metadata or attachment file names (or be one of the
+  ``ABBREV`` acronyms whose long form appears); none of the ``GIST_BANNED`` phrases. A gist that
+  fails is left out; the notice's line stays.
 * Vendor, value and authority for the summary line: the extraction's
   quote-checked fields first; the model's own only if found in the text (the
   value only if it is an amount in a verified quote).
@@ -227,6 +236,85 @@ def _amount_sources(quotes: list[dict], ext: dict) -> list[float]:
 def _meta_text(c: Candidate) -> str:
     return " ".join(str(c.meta.get(k) or "") for k in ("title", "award_number", "solicitation_number",
                                                        "posted_date", "agency", "sub_tier", "office"))
+
+
+GIST_MAX_WORDS = 25
+# Copied from federal-register's fr_ai/llm.py BANNED (2026-11-28): phrases about the model's own input, advice
+# to the reader, and hype. Left out: "provided" ("services provided by" is a normal gist) and the pronouns.
+# Added: the screen prompt's own "no adjectives like 'remarkable'" and the rank prompt's "shocking"/"scandalous".
+GIST_BANNED = re.compile(
+    r"\b(?:excerpt|candidate's text|the text (?:says|does)|the document (?:does not|doesn't)|not specified|"
+    r"unclear|you should|readers should|worth (?:watching|reading)|keep an eye|stakeholders should|"
+    r"groundbreaking|landmark|sweeping|game[- ]chang|crucial|pivotal|significant(?:ly)? (?:step|move)|"
+    r"remarkable|whoa|woah|shocking|scandalous)\b", re.I)
+# Names a gist may use without the notice spelling them out, and contracting acronyms that pass when the
+# notice spells out what they stand for (federal-register's ABBREV, with this digest's own; 2026-11-28, from the
+# acronyms the screen model used in the gists of the 34 sent digests).
+ALLOWED_NAMES = {"U.S", "US", "United", "States"}   # names_in strips the last "." of "U.S." and splits words
+ABBREV = {"IDIQ": "indefinite delivery", "OEM": "original equipment manufacturer", "J&A": "justification",
+          "R&D": "research and development", "AFB": "air force base", "ICE": "immigration and customs enforcement"}
+MONTH_NAMES = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+               "November", "December"}
+
+
+def names_in(sentence: str) -> list[str]:
+    """Capitalized words and acronyms after the first word: the names a sentence asserts (federal-register's
+    classify.names_in)."""
+    words = re.findall(r"[A-Za-z][\w.&'-]*", sentence)
+    out = []
+    for w in words[1:]:
+        w = w.rstrip(".'")
+        if (w[:1].isupper() or any(ch.isdigit() for ch in w)) and w not in MONTH_NAMES and len(w) > 1:
+            out.append(w.removesuffix("'s"))
+    return out
+
+
+def name_in_source(name: str, source: str) -> bool:
+    """``source`` already casefolded. 'H200-class' passes when 'H200' is in the source."""
+    if name in ALLOWED_NAMES or name.casefold() in source:
+        return True
+    if "-" in name:
+        parts = [x for x in name.split("-") if x[:1].isupper() or any(ch.isdigit() for ch in x)]
+        if parts and all(x.casefold() in source for x in parts):
+            return True
+    return name in ABBREV and ABBREV[name] in source
+
+
+def check_gist(gist: str, c: Candidate) -> list[str]:
+    """Problems with one screen-model gist (empty list = fine)."""
+    vt = c.doc.verification_text()
+    # the attachments' file names count as the notice's own words here ("GSK Sole Source Justification.pdf")
+    files = " ".join(sorted({p.filename for p in c.doc.pages if p.filename}))
+    # and the text again with words split across a line break rejoined ("Resig-/nation"), as for quotes
+    haystack = normalize(vt + " " + _meta_text(c) + " " + files + " " + _LINE_WRAP_HYPHEN.sub("", vt))
+    sources = _amount_sources([{"text": vt}], c.extraction or {}) if prose_amounts(gist) else []
+    problems = check_text(gist, sources, haystack)
+    n = len(gist.split())
+    if n > GIST_MAX_WORDS:
+        problems.append(f"longer than {GIST_MAX_WORDS} words ({n})")
+    low = haystack.casefold()
+    missing = [w for w in names_in(normalize(gist)) if not name_in_source(w, low)]
+    if missing:
+        problems.append(f"names not in the notice: {missing}")
+    b = GIST_BANNED.search(gist)
+    if b:
+        problems.append(f"banned phrasing: {b.group(0)!r}")
+    return problems
+
+
+def verify_gists(gists: dict, cands: dict[str, Candidate]) -> tuple[dict, list[dict]]:
+    """({notice_id: gist} for the gists that pass check_gist, dropped items with reasons)."""
+    kept, dropped = {}, []
+    for nid, g in gists.items():
+        g = " ".join((g or "").split())
+        if not g or nid not in cands:
+            continue
+        problems = check_gist(g, cands[nid])
+        if problems:
+            dropped.append({"notice_id": nid, "what": "gist", "value": g, "reason": "; ".join(problems)})
+        else:
+            kept[nid] = g
+    return kept, dropped
 
 
 def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], list[dict]]:

@@ -93,6 +93,7 @@ text:
   fields_note: >-
     Vendor, value and authority are shown only where the AI extraction found them with a quote checked against the
     document; blank means not extracted yet or not stated, not none.
+  # web archive only since 2026-11-28 (it also shows gists from before verify.check_gist); the email has no gists note
   gists_note: The one-line summaries are AI-written from each notice's text and are not quote-checked.
   figure_source: " (source of the figure above, quoted by the checks)"
   posted: Posted {date}
