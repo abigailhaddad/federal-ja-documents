@@ -287,7 +287,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
                                                {c.notice_id: c for c in cands})
     report["gists_dropped"] = gists_dropped
     subject = render.subject(picks, as_of)
-    body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists)
+    body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists, date_et=today_et)
     report["subject"], report["body"] = subject, body
     report["spent_usd"] = round(budget["spent"], 4)
     (a.out / "digest.md").write_text(f"# {subject}\n\n{body}")

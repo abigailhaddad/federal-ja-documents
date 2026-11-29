@@ -44,14 +44,14 @@ def test_successful_send_archives_the_email_once(tmp_path):
     files = sorted((tmp_path / "digest_archive").glob("*.json"))
     assert [f.name for f in files] == ["2026-10-21.json"]
     e = json.loads(files[0].read_text())
-    assert e["subject"].startswith("WOAH! J&As — Oct 21: VA loses")
+    assert e["subject"].startswith("WOAH! J&As: VA loses")
     assert e["buttondown_email_id"] == "em_ok1" and e["sent_at"] == "2026-10-21T15:00:00+00:00"
     assert e["notices_reviewed"] == 1 and e["dataset_revision"] == "rev1"
     p = e["picks"][0]
     assert p["headline"].startswith("VA loses") and p["quotes"][0]["where"] == "JA_Redacted.pdf, p. 1"
     assert p["sam_link"] == "https://sam.gov/opp/n1/view" and p["documents"][0]["filename"] == "JA_Redacted.pdf"
     assert e["notices"][0]["notice_id"] == "n1" and e["notices"][0]["pick_rank"] == 1
-    assert e["body_markdown"].startswith("## 1. VA loses")
+    assert e["body_markdown"].startswith("1 new J&A notice reviewed today") and "### VA loses" in e["body_markdown"]
     rep = json.loads((tmp_path / "out" / "picks.json").read_text())
     assert rep["sent"] is True and rep["archive_file"].endswith("2026-10-21.json")
     # the rerun finds nothing new and sends nothing: still one file

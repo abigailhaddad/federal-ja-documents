@@ -20,6 +20,8 @@ PROJECT_URL = config.PROJECT_URL
 SITE_URL = config.SITE_URL
 SUBSCRIBE_URL = config.SUBSCRIBE_URL
 MAX_DOC_LINKS = 3
+# Subjects averaged ~100 characters (max 142) through Nov 28, 2026; most inboxes show 60-70 on a phone.
+SUBJECT_MAX_CHARS = 70
 
 
 def day_label(d: datetime) -> str:
@@ -27,9 +29,29 @@ def day_label(d: datetime) -> str:
     return f"{d:%b} {d.day}"
 
 
+# Words a shortened subject should not end on ("... under unusual and…" reads as broken).
+_DANGLING = frozenset({"a", "an", "and", "or", "of", "the", "for", "on", "in", "to", "at", "by", "with", "under",
+                       "after", "from", "as", "its", "their", "while", "amid"})
+
+
+def _shorten(s: str, n: int) -> str:
+    """s cut at a word boundary to at most n characters, ending in an ellipsis, without a dangling small word or
+    punctuation at the cut."""
+    s = " ".join(s.split())
+    if len(s) <= n:
+        return s
+    words = s[:n].rsplit(" ", 1)[0].split()
+    while words and (words[-1].lower().strip(",;:") in _DANGLING or words[-1] in {"—", "-", "–"}):
+        words.pop()
+    return " ".join(words).rstrip(",;:—–-") + "\u2026"
+
+
 def subject(picks: list[dict], when: datetime) -> str:
+    """'WOAH! J&As: <the top pick's headline>' (2026-11-29 draft: no date, since the email's own date shows it,
+    and the headline shortened at a word so the subject stays under subject_max_chars)."""
     top = picks[0]["headline"].rstrip(".") if picks else T["subject_nothing"]
-    return T["subject"].format(prefix=PREFIX, day=day_label(when), top=top)
+    full = T["subject"].format(prefix=PREFIX, day=day_label(when), top=top)
+    return _shorten(full, SUBJECT_MAX_CHARS)
 
 
 def _md_escape_line(s: str) -> str:
@@ -44,13 +66,10 @@ def _fmt_et(iso: str | None) -> str:
     return f"{d:%b} {d.day}, {d:%H:%M} ET"
 
 
-def reviewed_line(n_reviewed: int, window: dict) -> str:
-    """How many notices this email reviewed and from when (the as-of statement), after the picks. It used to be
-    in the footer (moved 2026-11-28)."""
-    old = window.get("left_out_old")
-    return T["reviewed_today"].format(n=n_reviewed, notices=notices(n_reviewed), from_label=window.get('from_label', '?'),
-                                      to_label=window.get('to_label', '?'),
-                                      skipped=T["skipped"].format(n=old, notices=notices(old)) if old else "")
+def lead(n_reviewed: int) -> str:
+    """The email's opening line: plain, one number (house rule, 2026-11-28). The window it covers, with its
+    dates, is the as-of line above the list (collected_line)."""
+    return T["lead"].format(n=n_reviewed, notices=notices(n_reviewed))
 
 
 def collected_line(window: dict) -> str:
@@ -110,6 +129,28 @@ def _sam_link(c: Candidate) -> str:
     return c.meta.get("sam_link") or f"https://sam.gov/opp/{c.notice_id}/view"
 
 
+def short_id(m: dict) -> str | None:
+    """The notice's short ID for link text (house rule: a short ID, never a whole title): the solicitation
+    number, which SAM.gov's page shows as the "Notice ID", else the award number. Some offices type it in
+    parentheses ("(36C244-27-AP-0361)"); those are dropped."""
+    for k in ("solicitation_number", "award_number"):
+        v = (m.get(k) or "").strip().strip("()").strip()
+        if v:
+            return v
+    return None
+
+
+def due_date(v) -> str | None:
+    """SAM's ResponseDeadLine ('2026-12-02T12:00:00-05:00') as 'Dec 2, 2026': the date as the office wrote it,
+    in its own time zone. None when there is none or it does not parse."""
+    v = str(v or "").strip()
+    try:
+        d = datetime.fromisoformat(v[:10])
+    except ValueError:
+        return None
+    return f"{d:%b} {d.day}, {d.year}"
+
+
 def notice_rows(cands: list[Candidate], picks: list[dict], gists: dict | None = None) -> list[dict]:
     """The 'All new notices' list as data, in display order: every
     candidate. Vendor, value and authority only from the extraction's
@@ -134,24 +175,40 @@ def notice_rows(cands: list[Candidate], picks: list[dict], gists: dict | None = 
                     "org": short_org(c.meta), "title": clean_title(c.meta.get("title")),
                     "vendor": vendor_label(e), "value": value_label(e),
                     "authority": None if text_unreadable(e) else (e.get("authority_cited") or None),
-                    "sam_link": _sam_link(c),
+                    "sam_link": _sam_link(c), "short_id": short_id(c.meta),
+                    "response_deadline": c.meta.get("response_deadline") or None,
                     "gist": ((gists or {}).get(c.notice_id) or "").strip() or None})
     return out
 
 
-def all_notices(cands: list[Candidate], picks: list[dict], gists: dict | None = None) -> str:
-    """'All new notices (N)': every candidate, one line each (``notice_rows``),
-    picks marked with a star."""
-    lines = ["## " + T["all_notices_heading"].format(n=len(cands)) + "\n"]
-    for r in notice_rows(cands, picks, gists):
-        bits = [r["org"], _trim(r["title"] or T["no_title"], TITLE_CHARS), r["vendor"], r["value"], r["authority"]]
-        star = "\u2605 " if r["pick_rank"] else ""
-        gist = _md_escape_line(r["gist"] or "")
-        lines.append(f"- {star}" + " \u00b7 ".join(_md_escape_line(str(b)) for b in bits if b)
-                     + f" \u00b7 [{T['sam_short']}]({r['sam_link']})" + (f"  \n  {gist}" if gist else ""))
-    lines.append("")
-    lines.append(NOTICES_NOTE)
+def notice_line(r: dict) -> str:
+    """One list entry (house rule, 2026-11-28): the linked short ID, then agency, title, vendor, value and
+    authority as plain text, the response deadline where SAM gives one (notices of intent), and the checked
+    one-line summary under it."""
+    ref = _md_escape_line(r.get("short_id") or T["sam_short"])
+    due = due_date(r.get("response_deadline"))
+    bits = [r["org"], _trim(r["title"] or T["no_title"], TITLE_CHARS), r["vendor"], r["value"], r["authority"],
+            T["responses_due"].format(date=due) if due else None]
+    gist = _md_escape_line(r.get("gist") or "")
+    return (f"- [{ref}]({r['sam_link']}) " + " \u00b7 ".join(_md_escape_line(str(b)) for b in bits if b)
+            + (f"  \n  {gist}" if gist else ""))
+
+
+def notice_list(rows: list[dict], *, after_picks: bool) -> str:
+    """The list in the email: every notice not written up above, once each (a pick is not repeated; house
+    rule). The heading has no count. The web archive shows every row, picks starred (site.py)."""
+    shown = [r for r in rows if not r.get("pick_rank")]
+    if not shown:
+        return ""
+    lines = ["## " + (T["email_rest_heading"] if after_picks else T["email_all_heading"]) + "\n"]
+    lines += [notice_line(r) for r in shown]
+    lines += ["", NOTICES_NOTE]
     return "\n".join(lines) + "\n"
+
+
+def all_notices(cands: list[Candidate], picks: list[dict], gists: dict | None = None) -> str:
+    """The email's list for these candidates (``notice_rows`` then ``notice_list``)."""
+    return notice_list(notice_rows(cands, picks, gists), after_picks=bool(picks))
 
 
 FIELDS_NOTE = T["fields_note"]
@@ -175,6 +232,7 @@ def pick_view(p: dict, c: Candidate) -> dict:
     return {"rank": p["rank"], "notice_id": c.notice_id, "headline": p["headline"], "why": p["why"],
             "org": org, "vendor": p.get("vendor"), "value": p.get("value"), "authority": p.get("authority"),
             "posted_date": str(m.get("posted_date") or "")[:10], "award_number": m.get("award_number"),
+            "short_id": short_id(m), "response_deadline": m.get("response_deadline") or None,
             "title": clean_title(m.get("title")), "sam_link": _sam_link(c),
             "quotes": [{"text": q["text"], "where": q["where"], "added_by_code": bool(q.get("added_by_code"))}
                        for q in p["quotes"]],
@@ -185,31 +243,55 @@ def pick_view(p: dict, c: Candidate) -> dict:
 FIGURE_SOURCE_NOTE = T["figure_source"]
 
 
+def issue_url(date_et: str) -> str:
+    """The web archive's page for the email sent on that Eastern-time date (archive.choose_name, site.issue_slug)."""
+    return f"{SITE_URL}/issues/{date_et}"
+
+
+def pick_block(v: dict) -> list[str]:
+    """One pick in the email: headline, the facts line, posted/award/title, the why, the links. The quotes are on
+    the web archive only (house rule: no quotes in the email)."""
+    line = " · ".join(x for x in (v["org"], v["vendor"], v["value"], v["authority"]) if x)
+    bits = [T["posted"].format(date=v['posted_date'])]
+    if v["award_number"]:
+        bits.append(T["award"].format(number=v['award_number']))
+    due = due_date(v.get("response_deadline"))
+    if due:
+        bits.append(T["responses_due"].format(date=due))
+    bits.append(_md_escape_line(v['title']))
+    docs = v["documents"]
+    links = [f"[{T['sam_notice']}]({v['sam_link']})"]
+    links += [f"[{T['document'] if len(docs) == 1 else T['document_n'].format(n=i)}]({d['url']})"
+              for i, d in enumerate(docs, 1)]
+    if v["more_documents"]:
+        links.append(T["more_documents"].format(n=v['more_documents']))
+    return [f"### {_md_escape_line(v['headline'])}\n", f"**{_md_escape_line(line)}**  ",
+            "*" + ", ".join(bits) + "*\n", v["why"] + "\n", " · ".join(links) + "\n"]
+
+
+def body_from_views(views: list[dict], rows: list[dict] | None, n_reviewed: int, window: dict,
+                    url: str | None = None) -> str:
+    """The email from display data: pick views (pick_view) and notice rows (notice_rows), as the archive stores
+    them, so a sent day can be re-rendered without the model."""
+    rows = rows or []
+    if not views:
+        listing = notice_list(rows, after_picks=False)
+        return (T["nothing_today"].format(n=n_reviewed, notices=notices(n_reviewed)).strip() + "\n\n"
+                + collected_line(window) + "\n\n" + listing + ("\n" if listing else "") + footer() + "\n")
+    out = [lead(n_reviewed) + "\n", f"## {T['top_heading']}\n"]
+    for i, v in enumerate(views):
+        if i == 1:
+            out.append(f"## {T['also_heading']}\n")
+        out += pick_block(v)
+    if url:
+        out.append(T["quotes_on_web"].format(url=url) + "\n")
+    out.append(collected_line(window) + "\n")
+    listing = notice_list(rows, after_picks=True)
+    return "\n".join(out) + ("\n" + listing if listing else "") + "\n" + footer() + "\n"
+
+
 def body(picks: list[dict], cands: dict[str, Candidate], n_reviewed: int, window: dict,
-         all_cands: list[Candidate] | None = None, gists: dict | None = None) -> str:
-    listing = ("\n" + all_notices(all_cands, picks, gists)) if all_cands else ""
-    if not picks:
-        return (T["nothing_today"].format(n=n_reviewed, notices=notices(n_reviewed))
-                + f"{collected_line(window)}\n" + listing + "\n" + footer() + "\n")
-    out = []
-    for p in picks:
-        v = pick_view(p, cands[p["notice_id"]])
-        line = " · ".join(x for x in (v["org"], v["vendor"], v["value"], v["authority"]) if x)
-        out.append(f"## {v['rank']}. {_md_escape_line(v['headline'])}\n")
-        out.append(f"**{_md_escape_line(line)}**  ")
-        bits = [T["posted"].format(date=v['posted_date'])]
-        if v["award_number"]:
-            bits.append(T["award"].format(number=v['award_number']))
-        bits.append(f"“{_md_escape_line(v['title'])}”")
-        out.append("*" + ", ".join(bits) + "*\n")
-        out.append(v["why"] + "\n")
-        for q in v["quotes"]:
-            src = FIGURE_SOURCE_NOTE if q["added_by_code"] else ""
-            out.append(f"> “{_md_escape_line(q['text'])}”  \n> — {q['where']}{src}\n")
-        links = [f"[{T['sam_notice']}]({v['sam_link']})"]
-        for d in v["documents"]:
-            links.append(f"[{_md_escape_line(d['filename'])}]({d['url']})")
-        if v["more_documents"]:
-            links.append(T["more_documents"].format(n=v['more_documents']))
-        out.append(" · ".join(links) + "\n")
-    return "\n".join(out) + "\n" + reviewed_line(n_reviewed, window) + "\n" + listing + "\n" + footer() + "\n"
+         all_cands: list[Candidate] | None = None, gists: dict | None = None, date_et: str | None = None) -> str:
+    views = [pick_view(p, cands[p["notice_id"]]) for p in picks]
+    rows = notice_rows(all_cands, picks, gists) if all_cands else []
+    return body_from_views(views, rows, n_reviewed, window, issue_url(date_et) if date_et else None)

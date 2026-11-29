@@ -49,7 +49,8 @@ SPECIAL_NOTICE_INTENT = re.compile(
     r"only one responsible source|urgen(t|cy)|brand.?name|other than full|\bjofoc\b|exception", re.I)
 
 NOTICE_COLS = ("notice_id", "sam_link", "title", "agency", "sub_tier", "office", "posted_date", "type",
-               "collection_reason", "award_number", "solicitation_number", "description", "first_seen_at")
+               "collection_reason", "award_number", "solicitation_number", "description", "first_seen_at",
+               "response_deadline")
 # Extraction fields shown to the model (when present). Every factual one
 # passed the extraction's own quote checks; the summary is model-written.
 EXTRACTION_FIELDS = ("is_ja", "vendor", "vendor_quote", "additional_vendors", "estimated_value_usd", "value_basis",
@@ -271,8 +272,12 @@ class DatasetReader:
         where = f"where first_seen_at > '{since_first_seen.isoformat()}'" if since_first_seen else ""
         # first_seen_at strings are ISO UTC ('...+00:00'), so a string
         # comparison prefilters; select_candidates applies the exact rule.
-        cols = ", ".join(NOTICE_COLS)
-        return self.con.sql(f"select {cols} from '{self.base}data/notices.parquet' {where}").df().to_dict("records")
+        # response_deadline (SAM's ResponseDeadLine) was added to the collection on 2026-11-29; a dataset commit
+        # from before has no such column, and its notices read as having no deadline.
+        src = f"'{self.base}data/notices.parquet'"
+        have = {r[0] for r in self.con.sql(f"describe select * from {src}").fetchall()}
+        cols = ", ".join(c if c in have else f"null as {c}" for c in NOTICE_COLS)
+        return self.con.sql(f"select {cols} from {src} {where}").df().to_dict("records")
 
     def documents(self, notices: list[dict]):
         import pandas as pd

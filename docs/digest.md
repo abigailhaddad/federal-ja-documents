@@ -2,14 +2,27 @@
 
 Once a day, a short email with the few most remarkable J&A notices that the
 collector picked up since the previous email: at most five, often three to
-five, sometimes none. Each pick has a headline, a line with the agency,
-vendor, value and authority, one to three sentences on why it is notable,
-one or two verbatim quotes from the document with their page, and links to
-the SAM.gov notice and the documents. After the picks (or after the one-line
-"nothing WOAH-worthy" note), a compact "All new notices (N)" list has every
-notice the email covered, one line each: agency, title, and vendor, value and
-authority only where the extraction found them with a checked quote, with a
-link to SAM.gov; picks first, marked with a star, then by value.
+five, sometimes none. It opens with one plain line ("N new J&A notices
+reviewed today: ..."), then the first pick under a "Top item" heading and the
+rest under "Also picked". Each pick has a headline, a line with the agency,
+vendor, value and authority, the posted date, award number and title, one to
+three sentences on why it is notable, and links to the SAM.gov notice and the
+documents. The one or two verbatim quotes behind each pick (with their page)
+are on the web archive's page for that day, which the email links; the email
+itself has no quotes (house rule, 2026-11-29 draft). After the picks (or after
+the one-line "nothing WOAH-worthy" note) and the as-of line, a compact list has
+every other notice the email covered, one line each: its solicitation number
+(SAM.gov's "Notice ID", else the award number) linked to SAM.gov, then agency,
+title, and vendor, value and authority only where the extraction found them
+with a checked quote, the response deadline for notices of intent that have
+one, and the checked one-line summary; by value. A pick is not repeated in the
+list, and no heading carries a count. The web archive's list still shows every
+notice, picks starred, under "All new notices (N)".
+
+Subject: "WOAH! J&As: " and the top pick's headline, cut at a word to at most
+70 characters (`render.SUBJECT_MAX_CHARS`); until 2026-11-28 it was
+"WOAH! J&As — Nov 28: " and the whole headline (about 100 characters on
+average, up to 142).
 
 Code: `src/federal_ja/digest/`. Prompts and models, and every word of the email and site (`text:`):
 [`src/federal_ja/digest/prompts.yaml`](../src/federal_ja/digest/prompts.yaml).

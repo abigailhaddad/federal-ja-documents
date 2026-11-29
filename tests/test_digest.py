@@ -202,21 +202,22 @@ def test_render_pick():
     picks, _ = verify.verify_picks({"picks": [pick()]}, {"n1": c})
     when = T("2026-10-22T14:00:00")
     s = render.subject(picks, when)
-    assert s == "WOAH! J&As — Oct 22: VA loses all its contracting staff to deferred resignation"
+    assert s == "WOAH! J&As: VA loses all its contracting staff to deferred resignation"
     b = render.body(picks, {"n1": c}, 12, {"from_label": "Oct 21", "to_label": "Oct 22", "left_out_old": 3,
                                           "max_age_days": 14})
-    assert "## 1. VA loses all its contracting staff" in b
+    assert "## Top item\n\n### VA loses all its contracting staff" in b
     assert "VETERANS AFFAIRS, DEPARTMENT OF · Optum Public Sector Solutions, Inc. · $28,950,000,000 " \
            "(total incl. options) · FAR 6.302-2" in b
-    assert "> “The Government lost all of its contracting staff" in b and "> — JA_Redacted.pdf, p. 1" in b
-    assert "[SAM.gov notice](https://sam.gov/opp/n1/view)" in b and "JA%20Redacted.pdf" in b
-    assert "12 new notices reviewed" in b and "3 older notices skipped" in b
+    # no quotes in the email (they stay on the web archive)
+    assert "The Government lost all of its contracting staff" not in b and "\n>" not in b
+    assert "[SAM.gov notice](https://sam.gov/opp/n1/view)" in b and "[document](" in b and "JA%20Redacted.pdf" in b
+    assert b.startswith("12 new J&A notices reviewed today") and "3 older notices skipped" in b
     assert b.rstrip("\n").endswith(render.footer()) and not b.startswith("---")
 
 
 def test_render_zero_picks():
     when = T("2026-10-22T03:00:00")   # 23:00 on Oct 21 in Eastern time
-    assert render.subject([], when) == "WOAH! J&As — Oct 21: nothing WOAH-worthy"
+    assert render.subject([], when) == "WOAH! J&As: nothing WOAH-worthy"
     b = render.body([], {}, 7, {"from_label": "a", "to_label": "b"})
     assert b.startswith("Nothing WOAH-worthy today (7 new notices reviewed).")
 
@@ -298,7 +299,7 @@ def test_dry_run_writes_files_and_never_sends_or_saves(tmp_path):
     assert not (tmp_path / "state.json").exists()
     rep = json.loads((tmp_path / "out" / "picks.json").read_text())
     assert rep["mode"] == "dry_run" and rep["candidates"] == 1 and len(rep["picks"]) == 1
-    assert (tmp_path / "out" / "digest.md").read_text().startswith("# WOAH! J&As — Oct 21: VA loses")
+    assert (tmp_path / "out" / "digest.md").read_text().startswith("# WOAH! J&As: VA loses")
 
 
 def test_failed_send_leaves_state_unchanged(tmp_path):
@@ -354,7 +355,7 @@ def test_zero_picks_email_and_skip_option(tmp_path):
     run(tmp_path, args(tmp_path, "--send", "--zero-picks", "skip"), send_fn=ok, picks=[])
     assert sent == [] and not (tmp_path / "state.json").exists()
     run(tmp_path, args(tmp_path, "--send"), send_fn=ok, picks=[])
-    assert sent[0][0] == "WOAH! J&As — Oct 21: nothing WOAH-worthy"
+    assert sent[0][0] == "WOAH! J&As: nothing WOAH-worthy"
     assert sent[0][1].startswith("Nothing WOAH-worthy today (1 new notice reviewed).")
 
 
@@ -397,7 +398,7 @@ def test_quiet_days_hold_then_send_at_the_gap_limit(tmp_path):
         assert json.loads((tmp_path / "state.json").read_text()) == before
         assert not json.loads((tmp_path / "out" / "picks.json").read_text()).get("sent")
     _at(tmp_path, ok, "2026-10-26", picks=[])                 # Monday: 3 days since the last, sends
-    assert len(sent) == 1 and sent[0][0] == "WOAH! J&As — Oct 26: nothing WOAH-worthy"
+    assert len(sent) == 1 and sent[0][0] == "WOAH! J&As: nothing WOAH-worthy"
     assert sent[0][1]["notices_reviewed"] == 1
     assert json.loads((tmp_path / "state.json").read_text())["last_sent_date_et"] == "2026-10-26"
 
@@ -499,7 +500,7 @@ def test_empty_window_over_a_weekend_or_holiday_is_not_a_failure(tmp_path, monke
     # after a long gap with only a weekend in the window, the zero-picks email still goes out
     _seed_watermark(tmp_path, "2026-10-24T06:30:00+00:00", "2026-10-21")
     assert _at(tmp_path, ok, "2026-10-26", picks=[]) == 0
-    assert len(sent) == 1 and sent[0][0] == "WOAH! J&As — Oct 26: nothing WOAH-worthy"
+    assert len(sent) == 1 and sent[0][0] == "WOAH! J&As: nothing WOAH-worthy"
 
 
 def test_empty_weekday_does_not_fail_a_dry_run(tmp_path, monkeypatch):
@@ -636,16 +637,20 @@ def test_all_notices_list_every_candidate_with_checked_fields_only():
         c.meta.update(sub_tier=sub, title=title)
     out = render.all_notices([none, small, red, big, star], [{"notice_id": "star", "rank": 1}])
     lines = [ln for ln in out.splitlines() if ln.startswith("- ")]
-    assert out.startswith("## All new notices (5)")
-    assert len(lines) == 5
-    assert lines[0].startswith("- ★ Navy · The pick · [SAM.gov](https://sam.gov/opp/star/view)")
-    assert lines[1] == ("- Army · Big buy · Acme Corp · $5,000,000 (total incl. options) · FAR 6.302-1 · "
-                        "[SAM.gov](https://sam.gov/opp/big/view)")
-    assert lines[2].startswith("- Veterans Affairs · Small · $10,000 (per year/period) ·")
+    # the pick is written up above the list, so it is not repeated in it, and the heading has no count
+    assert out.startswith("## Every other new notice\n")
+    assert len(lines) == 4 and "The pick" not in out and "★" not in out
+    assert lines[0] == ("- [36C10X26C0001](https://sam.gov/opp/big/view) Army · Big buy · Acme Corp · "
+                        "$5,000,000 (total incl. options) · FAR 6.302-1")
+    assert lines[1].startswith("- [36C10X26C0001](https://sam.gov/opp/small/view) Veterans Affairs · Small · "
+                               "$10,000 (per year/period)")
     # unknown values after known ones, then by agency
-    assert lines[3].startswith("- General Services Administration · xxx") and "…" in lines[3]
-    assert "$" not in lines[3] and "Optum" not in lines[3]
-    assert lines[4].startswith("- U.S. Customs and Border Protection · Redacted one · value redacted")
+    assert "General Services Administration · xxx" in lines[2] and "…" in lines[2]
+    assert "$" not in lines[2] and "Optum" not in lines[2]
+    assert "U.S. Customs and Border Protection · Redacted one · value redacted" in lines[3]
+    # with no picks, every notice is listed under "All new notices"
+    out = render.all_notices([none, small, red, big, star], [])
+    assert out.startswith("## All new notices\n") and len([ln for ln in out.splitlines() if ln.startswith("- ")]) == 5
 
 
 def test_short_org_keeps_acronyms():
@@ -660,7 +665,7 @@ def test_zero_picks_email_still_lists_all_notices():
     c = candidate()
     b = render.body([], {}, 1, {"from_label": "a", "to_label": "b"}, all_cands=[c])
     assert b.startswith("Nothing WOAH-worthy today (1 new notice reviewed).")
-    assert "## All new notices (1)" in b and "[SAM.gov](https://sam.gov/opp/n1/view)" in b
+    assert "## All new notices\n" in b and "- [36C10X26C0001](https://sam.gov/opp/n1/view) " in b
     assert b.index("All new notices") < b.index("Written with Claude.")
 
 
@@ -742,7 +747,7 @@ def test_a_failed_gist_is_left_out_of_the_email_and_archive_but_the_line_stays(t
     rep = json.loads((out / "picks.json").read_text())
     assert rep["gists_dropped"][0]["reason"] == "names not in the notice: ['Accenture']"
     md = (out / "digest.md").read_text()
-    assert "Accenture" not in md and "[SAM.gov](https://sam.gov/opp/n1/view)" in md
+    assert "Accenture" not in md and "- [36C10X26C0001](https://sam.gov/opp/n1/view) " in md
     entry = json.loads((out / "archive_entry.json").read_text())
     assert entry["notices"][0]["notice_id"] == "n1" and entry["notices"][0]["gist"] is None
 

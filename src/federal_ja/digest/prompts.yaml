@@ -76,17 +76,26 @@ rank:
 text:
   name: J&A digest
   # the email
-  subject: "{prefix} — {day}: {top}"
+  # the subject: the brand and the top pick's headline, shortened at a word to render.SUBJECT_MAX_CHARS
+  subject: "{prefix}: {top}"
   subject_prefix: WOAH! J&As
   subject_nothing: nothing WOAH-worthy
   notice: notice
   notices: notices
-  reviewed_today: "{n} new {notices} reviewed today (first collected {from_label} to {to_label}{skipped})."
+  # the opening line of an email with picks: plain, one number (house rule)
+  lead: "{n} new J&A {notices} reviewed today: the most remarkable first, then every other one."
+  top_heading: Top item
+  also_heading: Also picked
+  quotes_on_web: "The quotes behind each pick, word for word from the documents, are on [the web page]({url})."
   skipped: "; {n} older {notices} skipped"
   collected: "First collected {from_label} to {to_label}{skipped}."
   footer: "---\n\nWritten with Claude. [How this is made]({site_url}/about) · [Code]({project_url}) · [Other topics](https://data-stories.abigailhaddad.com/)"
   nothing_today: "Nothing WOAH-worthy today ({n} new {notices} reviewed). "
+  # the web archive's list heading (site.py); the email's headings carry no counts
   all_notices_heading: All new notices ({n})
+  email_all_heading: All new notices
+  email_rest_heading: Every other new notice
+  responses_due: responses due {date}
   no_title: (no title)
   sam_short: SAM.gov
   sam_notice: SAM.gov notice
@@ -115,6 +124,7 @@ text:
   # where a quote came from (verify.py); description_page is also the name the notice description gets as a page
   description_page: SAM.gov notice description
   document: document
+  document_n: document {n}
   page_one: "{file}, p. {page}"
   page_range: "{file}, pp. {first}-{last}"
   machine_transcribed: " (machine-transcribed page)"
