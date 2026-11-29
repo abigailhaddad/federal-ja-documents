@@ -749,13 +749,15 @@ def test_checked_facts_come_from_the_published_columns_and_reach_the_card():
 
 def test_footer_is_exactly_one_line():
     # 2026-11-28: one short line for every topic; the methods link (no .html) and the repo, from config. The
-    # caveats are on the about page; the as-of window moved into the body.
+    # caveats are on the about page; the as-of window moved into the body. The hub link (Other topics) was added
+    # the same day so readers can find the other Federal Data Stories topics.
     from federal_ja.collect import config
     from federal_ja.digest import render
     f = render.footer()
     assert f.startswith("---\n\n")
     lines = [x for x in f.removeprefix("---").splitlines() if x.strip()]
-    assert lines == [f"Written with Claude. [How this is made]({config.SITE_URL}/about) · [Code]({config.PROJECT_URL})"]
+    assert lines == [f"Written with Claude. [How this is made]({config.SITE_URL}/about) · [Code]({config.PROJECT_URL})"
+                     " · [Other topics](https://data-stories.abigailhaddad.com/)"]
     assert config.PROJECT_URL == "https://github.com/abigailhaddad/federal-ja-documents"
     for b in (render.body([], {}, 3, {"from_label": "a", "to_label": "b", "left_out_old": 2}),):
         assert b.rstrip("\n").splitlines()[-1] == lines[0]

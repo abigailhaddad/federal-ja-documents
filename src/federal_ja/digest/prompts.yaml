@@ -84,7 +84,7 @@ text:
   reviewed_today: "{n} new {notices} reviewed today (first collected {from_label} to {to_label}{skipped})."
   skipped: "; {n} older {notices} skipped"
   collected: "First collected {from_label} to {to_label}{skipped}."
-  footer: "---\n\nWritten with Claude. [How this is made]({site_url}/about) · [Code]({project_url})"
+  footer: "---\n\nWritten with Claude. [How this is made]({site_url}/about) · [Code]({project_url}) · [Other topics](https://data-stories.abigailhaddad.com/)"
   nothing_today: "Nothing WOAH-worthy today ({n} new {notices} reviewed). "
   all_notices_heading: All new notices ({n})
   no_title: (no title)
