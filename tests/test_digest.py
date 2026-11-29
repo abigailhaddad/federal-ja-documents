@@ -151,6 +151,31 @@ def test_numbers_must_appear_in_the_notice():
     assert any("'7'" in d["reason"] for d in dropped)
 
 
+def test_number_words_and_ordinals_are_checked_like_digits():
+    # 2026-11-28: "Eighty-nine day bridge" or "the fifth extension" used to pass unchecked; number words and
+    # ordinals are turned into digits first, in the model's text and in the notice's ("four" in the notice backs
+    # a "4"). A number must appear whole: "24" is not found inside the notice's "2024".
+    c = candidate()
+    why = ("It was extended four times since 2024. It was extended 4 times. It is the fifth extension. "
+           "It is an Eighty-nine day bridge. It covers a dozen sites. It was extended 24 times.")
+    picks, dropped = verify.verify_picks({"picks": [pick(why=why)]}, {"n1": c})
+    assert picks[0]["why"] == "It was extended four times since 2024. It was extended 4 times."
+    reasons = " ".join(d["reason"] for d in dropped if d["what"] == "why_sentence")
+    for tok in ("'fifth'", "'Eighty-nine'", "'dozen'", "'24'"):
+        assert tok in reasons
+    # a headline with an unsupported number word drops the pick
+    picks, dropped = verify.verify_picks({"picks": [pick(headline="VA extends the contract a twenty-first time")]},
+                                         {"n1": c})
+    assert picks == [] and "'twenty-first'" in dropped[-1]["reason"]
+    # and the same words pass when the notice has the number, as digits or as words
+    hay = "an 89 day bridge, the 5th option, twelve sites and the twenty-first modification"
+    assert verify.check_text("An Eighty-nine day bridge.", [], hay) == []
+    assert verify.check_text("A twelve-site award, Twenty-First modification.", [], hay) == []
+    assert verify.check_text("It covers a dozen sites.", [], hay) == []
+    assert verify.check_text("The fifth option.", [], hay) == []           # the notice's "5th"
+    assert verify.check_text("A 21-day bridge.", [], hay) == []
+
+
 def test_vendor_and_value_from_the_model_need_the_text():
     c = candidate()
     picks, dropped = verify.verify_picks({"picks": [pick(vendor="Booz Allen Hamilton", value="$5,000,000",

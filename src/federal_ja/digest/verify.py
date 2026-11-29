@@ -19,8 +19,12 @@
   figure but did not quote its source, the code looks for a sentence of the
   document containing a matching amount (not approval-threshold language)
   and adds it as a quote, so the figure is shown with its source.
-* OTHER NUMBERS (digits) in the headline and "why" must appear in the
-  notice's text or metadata.
+* OTHER NUMBERS in the headline and "why" must appear in the notice's text
+  or metadata as a whole number ("89" is not found inside "1989"). Number
+  words and ordinals count as numbers: "one".."twenty", "first".."twentieth",
+  the tens ("thirty", "fortieth"), "dozen", and hyphenated ones such as
+  "Eighty-nine" or "twenty-first" are turned into digits first, in the
+  model's text and in the notice's (2026-11-28).
 * A "why" sentence that fails a check is removed; a headline that fails, or a
   "why" with no sentence left, drops the pick.
 * Vendor, value and authority for the summary line: the extraction's
@@ -31,6 +35,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from ..analysis.extract import amounts_in, looks_like_tier, name_in, value_in_quote
 from ..analysis.text import MIN_QUOTE_WORDS, Document, Page, clean_quote, display_quote, locate_quote, normalize
@@ -47,6 +52,21 @@ _PROSE_AMOUNT = re.compile(
     r"\$\s?(?P<n1>\d[\d,]*(?:\.\d+)?)(?:\s*(?P<m1>thousand|million|billion|trillion|mil|bn|mm|k|m|b|t)\b)?"
     r"|\b(?P<n2>\d[\d,]*(?:\.\d+)?)\s*(?P<m2>thousand|million|billion|trillion)\b", re.I)
 _NUMBER = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?(?![\w])")
+# any run of digits in the notice's text, so "FY2026" holds 2026 and "6.302-2" holds 6.302 and 2
+_ANY_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_ONES = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+         "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
+_ONES_TH = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
+            "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
+            "eighteenth", "nineteenth"]
+_TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+_TENS_TH = ["twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth", "ninetieth"]
+_WORD_VALUE = {**{w: i + 1 for i, w in enumerate(_ONES)}, **{w: i + 1 for i, w in enumerate(_ONES_TH)},
+               **{w: 20 + 10 * i for i, w in enumerate(_TENS)}, **{w: 20 + 10 * i for i, w in enumerate(_TENS_TH)},
+               "dozen": 12}
+_UNITS = "|".join(sorted(_ONES[:9] + _ONES_TH[:9], key=len, reverse=True))
+_NUMBER_WORD = re.compile(rf"\b(?:(?P<tens>{'|'.join(_TENS)})-(?P<unit>{_UNITS})|"
+                          rf"(?P<word>{'|'.join(sorted(_WORD_VALUE, key=len, reverse=True))}))\b", re.I)
 _SOURCE_SPLIT = re.compile(r"(?<=[.;])\s+(?=[A-Z(])")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[])")
 
@@ -111,15 +131,40 @@ def find_amount_passage(doc: Document, targets: list[tuple[float, float]]) -> st
     return None
 
 
+def number_word_value(m: re.Match) -> int:
+    if m.group("word"):
+        return _WORD_VALUE[m.group("word").lower()]
+    return _WORD_VALUE[m.group("tens").lower()] + _WORD_VALUE[m.group("unit").lower()]
+
+
+def _canon(tok: str) -> str:
+    """'1,000' -> '1000', '05' -> '5', '2026.' -> '2026'."""
+    tok = tok.rstrip(".,").replace(",", "")
+    whole, dot, frac = tok.partition(".")
+    return (whole.lstrip("0") or "0") + (dot + frac if frac else "")
+
+
+@lru_cache(maxsize=8)
+def haystack_numbers(haystack: str) -> frozenset[str]:
+    """Every number in the notice's text, digits and number words alike."""
+    nums = {_canon(n) for n in _ANY_NUMBER.findall(haystack)}
+    nums |= {str(number_word_value(m)) for m in _NUMBER_WORD.finditer(haystack)}
+    return frozenset(nums)
+
+
 def _numbers_ok(text: str, spans: list[tuple[int, int]], haystack: str) -> list[str]:
-    """Digit tokens outside dollar figures that are NOT in the notice's text."""
+    """Numbers (digits, number words, ordinals) outside dollar figures that are NOT in the notice's text."""
+    have = haystack_numbers(haystack)
     bad = []
     for m in _NUMBER.finditer(text):
         if any(a <= m.start() < b for a, b in spans):
             continue
         tok = m.group().rstrip(".,")
-        if tok and tok not in haystack and tok.replace(",", "") not in haystack.replace(",", ""):
+        if tok and _canon(tok) not in have:
             bad.append(tok)
+    for m in _NUMBER_WORD.finditer(text):
+        if str(number_word_value(m)) not in have:
+            bad.append(m.group())
     return bad
 
 
@@ -177,6 +222,11 @@ def _amount_sources(quotes: list[dict], ext: dict) -> list[float]:
         src.append(float(v))
     return src
 
+
+
+def _meta_text(c: Candidate) -> str:
+    return " ".join(str(c.meta.get(k) or "") for k in ("title", "award_number", "solicitation_number",
+                                                       "posted_date", "agency", "sub_tier", "office"))
 
 
 def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], list[dict]]:
@@ -237,9 +287,7 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
                                    "where": _page_label(c, m.pages), "model_page": "", "added_by_code": True})
                     sources = _amount_sources(quotes, ext)
                     added += 1
-        meta_text = " ".join(str(c.meta.get(k) or "") for k in ("title", "award_number", "solicitation_number",
-                                                                "posted_date", "agency", "sub_tier", "office"))
-        haystack = normalize(c.doc.verification_text() + " " + meta_text)
+        haystack = normalize(c.doc.verification_text() + " " + _meta_text(c))
         headline = " ".join((p.get("headline") or "").split())
         hp = check_text(headline, sources, haystack)
         if not headline or hp:
