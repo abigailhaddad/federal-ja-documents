@@ -31,7 +31,7 @@ def day_label(d: datetime) -> str:
 
 # Words a shortened subject should not end on ("... under unusual and…" reads as broken).
 _DANGLING = frozenset({"a", "an", "and", "or", "of", "the", "for", "on", "in", "to", "at", "by", "with", "under",
-                       "after", "from", "as", "its", "their", "while", "amid"})
+                       "after", "from", "as", "its", "their", "while", "amid", "up"})
 
 
 def _shorten(s: str, n: int) -> str:
