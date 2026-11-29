@@ -178,6 +178,15 @@ Everything dropped is listed with its reason in `picks.json`
 * **Zero picks:** the email is the one line "Nothing WOAH-worthy today (N new
   notices reviewed)." so it is clear the job ran (`--zero-picks skip` sends
   nothing instead).
+* **Empty weekday:** a send run with no new notices in a window that covers
+  a weekday that is not a federal holiday (`holidays.yaml`, OPM's list for
+  2026 and 2027) sends nothing, leaves the state, so the next run covers the
+  same window, and exits 2, so the run fails and the workflow's notify job
+  opens (or comments on) an issue (2026-11-28). On 2026-11-24 the email said
+  "Nothing WOAH-worthy today (0 new notices reviewed)" for a Nov 21-24 window
+  that covered Monday Nov 23; the next day had 64. Days that had notices but
+  no picks still get the zero-picks email. Dry runs are not failed. While the
+  collection is stalled every hourly fallback tick fails the same way.
 * **Quiet days:** with nothing picked and fewer than 5 new notices (most
   weekends and holidays), nothing is sent and the state is left alone, so
   those notices go in the next digest, which goes out once there are 5 or

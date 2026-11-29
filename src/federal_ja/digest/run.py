@@ -8,6 +8,9 @@ at one dataset commit (candidates.py) -> screen if there are many, then rank
 the public archive entry (archive.py; the web archive + RSS feed are built
 from those entries).
 
+A --send run with no new notices over a working day (not a weekend or a
+holidays.yaml day) sends nothing, keeps the state and returns 2.
+
 --dry-run never sends, never writes the state or the archive and never calls
 Buttondown.
 """
@@ -19,7 +22,10 @@ import json
 import sys
 import traceback
 from datetime import date, datetime, timedelta, timezone
+from importlib.resources import files
 from pathlib import Path
+
+import yaml
 
 from . import archive as ar, buttondown, model, render, state as st, verify
 from .candidates import DatasetReader, build_candidates, select_candidates
@@ -110,6 +116,21 @@ def is_quiet_holiday(d: date) -> bool:
     thursdays = [day for day in range(1, 31) if date(d.year, 11, day).weekday() == 3]
     thanksgiving = thursdays[3]
     return d.day in (thanksgiving, thanksgiving + 1)
+
+
+FEDERAL_HOLIDAYS = set(yaml.safe_load(files(__package__).joinpath("holidays.yaml").read_text())["holidays"])
+
+
+def working_days(after: datetime, today_et: str) -> list[date]:
+    """Weekdays that are not federal holidays (holidays.yaml) among the Eastern dates from the window's start up
+    to, not including, today. A notice posted on one of these days is first seen by the next morning's
+    collection, so it falls inside the window."""
+    d, end, out = after.astimezone(render.ET).date(), date.fromisoformat(today_et), []
+    while d < end:
+        if d.weekday() < 5 and d not in FEDERAL_HOLIDAYS:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
 
 
 def recover_from_buttondown(state: dict, store, recent_fn) -> dict:
@@ -207,6 +228,20 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         (a.out / "digest.md").write_text(f"(skipped: {report['skipped']})\n")
         print(report["skipped"], file=sys.stderr)
         return 0
+
+    # Empty weekday (2026-11-28): no new notices in a window that covers a working day means collection did not
+    # run or found nothing, not that agencies posted nothing (the Nov 24 email said "Nothing WOAH-worthy today
+    # (0 new notices reviewed)" for Nov 21-24; the next day had 64). Send nothing, leave the state, so the next
+    # run covers the same window, and fail (exit 2) so the workflow's notify job opens an issue.
+    if a.send and not rows:
+        days = working_days(after, today_et)
+        if days:
+            report["not_sent"] = (f"no new notices since {after.isoformat()}, though the window covers "
+                                  f"{len(days)} working day(s) ({', '.join(d.isoformat() for d in days)}); check "
+                                  "the collection. Nothing sent, state unchanged.")
+            (a.out / "digest.md").write_text(f"(not sent: {report['not_sent']})\n")
+            print(f"NOT SENT: {report['not_sent']}", file=sys.stderr)
+            return 2
 
     docs, links = reader.documents(rows)
     ext = reader.extractions([r["notice_id"] for r in rows])

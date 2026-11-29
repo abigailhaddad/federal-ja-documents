@@ -261,6 +261,8 @@ class FakeReader:
         return list(self.NOTICES)
 
     def documents(self, rows):
+        if not rows:            # as DatasetReader.documents
+            return {}, {}
         c = candidate()
         return {"n1": Document("n1", dict(rows[0]), [p for p in c.doc.pages if p.resource_id == "r1"])}, \
                {"n1": c.links}
@@ -447,6 +449,73 @@ def test_is_quiet_holiday_matches_known_thanksgiving_dates():
         assert not digest_run.is_quiet_holiday(date(year, 11, thanksgiving - 1))
         assert not digest_run.is_quiet_holiday(date(year, 11, black_friday + 1))
     assert not digest_run.is_quiet_holiday(date(2026, 12, 26))  # not November
+
+
+def _seed_watermark(tmp_path, watermark, last_sent_date_et):
+    st_ = {"version": 1, "watermark_first_seen_at": watermark, "last_sent_at": f"{last_sent_date_et}T11:00:00+00:00",
+           "last_sent_date_et": last_sent_date_et, "runs": []}
+    (tmp_path / "state.json").write_text(json.dumps(st_))
+    return st_
+
+
+def test_empty_weekday_sends_nothing_keeps_the_state_and_fails(tmp_path, monkeypatch):
+    # 2026-11-24: "Nothing WOAH-worthy today (0 new notices reviewed)" went out for a Nov 21-24 window that
+    # covered Monday Nov 23; the next day had 64 notices. Zero new notices over a working day now sends nothing,
+    # leaves the watermark, and exits 2 so the run fails and the notify job opens an issue.
+    monkeypatch.setattr(FakeReader, "NOTICES", [])
+    sent, ok = _sender()
+    before = _seed_watermark(tmp_path, "2026-11-21T06:30:00+00:00", "2026-11-21")
+    assert _at(tmp_path, ok, "2026-11-24", picks=[]) == 2
+    assert sent == []
+    assert json.loads((tmp_path / "state.json").read_text()) == before
+    rep = json.loads((tmp_path / "out" / "picks.json").read_text())
+    assert "1 working day(s) (2026-11-23)" in rep["not_sent"] and not rep.get("sent")
+    assert (tmp_path / "out" / "digest.md").read_text().startswith("(not sent: no new notices since")
+    # the next run covers the same window and sends once the notices are there
+    monkeypatch.setattr(FakeReader, "NOTICES", [notice(f"n{i}", "2026-11-25T06:30:00+00:00", "2026-11-24 10:00:00")
+                                                for i in range(1, 6)])
+    assert _at(tmp_path, ok, "2026-11-25", picks=[], extra=("--max-age-days", "60")) == 0
+    assert len(sent) == 1 and sent[0][1]["from_watermark"] == "2026-11-21T06:30:00+00:00"
+
+
+def test_empty_window_over_a_weekend_or_holiday_is_not_a_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(FakeReader, "NOTICES", [])
+    sent, ok = _sender()
+    # Saturday and Sunday only (watermark Sat 02:30 ET, run Monday): held as a quiet day, as before
+    _seed_watermark(tmp_path, "2026-10-24T06:30:00+00:00", "2026-10-24")
+    assert _at(tmp_path, ok, "2026-10-26", picks=[]) == 0
+    assert _skipped(tmp_path).startswith("quiet day: no picks and 0 notice(s)")
+    # Thanksgiving only (watermark Thu 01:30 ET, run Friday): no failure (and no email on Black Friday)
+    _seed_watermark(tmp_path, "2026-11-26T06:30:00+00:00", "2026-11-26")
+    assert _at(tmp_path, ok, "2026-11-27", picks=[]) == 0
+    assert sent == []
+    # after a long gap with only a weekend in the window, the zero-picks email still goes out
+    _seed_watermark(tmp_path, "2026-10-24T06:30:00+00:00", "2026-10-21")
+    assert _at(tmp_path, ok, "2026-10-26", picks=[]) == 0
+    assert len(sent) == 1 and sent[0][0] == "WOAH! J&As — Oct 26: nothing WOAH-worthy"
+
+
+def test_empty_weekday_does_not_fail_a_dry_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(FakeReader, "NOTICES", [])
+    _seed_watermark(tmp_path, "2026-11-21T06:30:00+00:00", "2026-11-21")
+    a = args(tmp_path, "--dry-run")
+    assert digest_run.run(a, reader_factory=FakeReader, revision_fn=lambda: "rev1", call_fn=fake_model([]),
+                          send_fn=None, recent_fn=lambda: [], now=T("2026-11-24T13:00:00")) == 0
+
+
+def test_working_days_and_the_holiday_list():
+    from datetime import date
+    wd = digest_run.working_days
+    # a normal weekday run: yesterday's postings are in the window
+    assert wd(T("2026-11-24T06:30:00"), "2026-11-25") == [date(2026, 11, 24)]
+    assert wd(T("2026-11-21T06:30:00"), "2026-11-24") == [date(2026, 11, 23)]
+    assert wd(T("2026-11-26T06:30:00"), "2026-11-27") == []                 # Thanksgiving
+    assert wd(T("2027-07-03T06:30:00"), "2027-07-06") == []                 # Sat, Sun, the Monday off for July 4
+    # OPM's schedule for 2026 and 2027: 11 days each, plus Dec 31, 2027 for New Year's Day 2028; all weekdays
+    h = digest_run.FEDERAL_HOLIDAYS
+    assert len(h) == 23 and all(d.weekday() < 5 for d in h)
+    assert sum(d.year == 2026 for d in h) == 11 and sum(d.year == 2027 for d in h) == 12
+    assert {date(2026, 7, 3), date(2026, 11, 26), date(2027, 6, 18), date(2027, 12, 24), date(2027, 12, 31)} <= h
 
 
 def test_no_hold_without_a_previous_digest_or_when_turned_off(tmp_path):
