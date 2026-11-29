@@ -4,20 +4,21 @@ https://api.buttondown.com/v1/openapi.json, and changelog on 2026-10-21).
 * ``POST https://api.buttondown.com/v1/emails`` with
   ``Authorization: Token <key>``; body ``subject``, ``body`` (Markdown is
   detected), ``status``, ``metadata``. Success is ``201`` with the Email.
-* ``status``: ``about_to_send`` sends now (or, with ``publish_date``, is created as ``scheduled``); ``draft`` only saves a draft. The
+* Every digest is created as a ``draft`` first, read back and checked, and only then PATCHed to ``about_to_send``
+  (or ``scheduled`` with ``publish_date``). ``draft`` mode stops after the check. The
   request pins ``X-API-Version: 2026-04-01``, under which a missing status
   means ``draft`` (the older default was to send immediately), so nothing is
   sent by accident; and an explicit ``about_to_send`` needs the
   ``X-Buttondown-Live-Dangerously: true`` header the first time an API key
-  sends (``sending_requires_confirmation`` otherwise). It is sent only with
-  ``about_to_send``.
+  sends (``sending_requires_confirmation`` otherwise). It is sent only on the
+  final PATCH.
 * ``GET /v1/emails?creation_date__start=...`` lists recent emails; run.py uses
   it to find a digest that was sent but whose state was never saved.
 
 * Since 2026-11-27 the list (Federal Data Stories) carries several topics as subscriber-editable tags.
   Every digest carries ``filters`` so it goes only to subscribers tagged ``TOPIC``; the tag id is looked up
-  by name through topic_mail, an unknown topic stops the send, and the created email must come back with
-  that filter.
+  by name through topic_mail, an unknown topic stops the send, and the draft must come back with that filter
+  before it is sent (2026-11-29: it used to be created as scheduled and checked after).
 
 The key comes from ``BUTTONDOWN_API_KEY`` and is never printed: errors show
 the status code and Buttondown's ``code``/``detail`` only.
@@ -95,45 +96,57 @@ def topic_filters() -> dict:
 
 def send_email(subject: str, body: str, *, metadata: dict, status: str = "about_to_send",
                publish_date: str | None = None) -> dict:
-    """Create (and, with about_to_send, send) one email. Returns
-    {id, status, absolute_url}. Raises SendError on any failure.
+    """Create one email as a draft, read it back, check that it goes to the TOPIC tag only, and only then (with
+    about_to_send) switch it to about_to_send, or to scheduled with publish_date. Returns {id, status,
+    absolute_url}. Raises SendError on any failure; a draft that fails the check is never sent.
 
-    Only a 429 (nothing created) is retried. A 5xx or a network error is not:
-    the email may have been created, and a retry could send it twice."""
+    Only a 429 (nothing done) is retried on the POST and the final PATCH. A 5xx or a network error is not: it
+    may have gone through, and a retry could send twice. The next run looks for this digest's metadata in
+    Buttondown before sending again (run.py; drafts are ignored there)."""
     if status not in ("about_to_send", "draft"):
         raise SendError(f"unsupported status {status!r}")
     if body.lstrip().startswith("---"):
         raise SendError("body starts with '---' (Buttondown reads that as frontmatter)")
-    payload = {"subject": subject, "body": body, "status": status, "filters": topic_filters(),
+    filters = topic_filters()
+    payload = {"subject": subject, "body": body, "status": "draft", "filters": filters,
                "metadata": {"kind": METADATA_KIND, **metadata}}
-    if publish_date and status == "about_to_send":
-        # 2026-10-21: deliver at a set time (the run itself finishes ~3am ET).
-        # Buttondown holds a "scheduled" email until publish_date.
-        payload["status"] = "scheduled"
-        payload["publish_date"] = publish_date
+    created = _write("POST", f"{API}/emails", payload, ok=(201,))
+    r = _request("GET", f"{API}/emails/{created.get('id')}", headers=_headers())
+    if r.status_code != 200:
+        raise SendError(f"Buttondown could not read back draft {created.get('id')}: {_err(r)}; nothing was sent")
+    stored = r.json()
+    if stored.get("filters") != filters:
+        raise SendError(f"Buttondown saved draft {stored.get('id')} without the {TOPIC!r} topic filter "
+                        f"(got {stored.get('filters')!r}); nothing was sent")
+    if (stored.get("metadata") or {}).get("kind") != METADATA_KIND:
+        raise SendError(f"Buttondown saved draft {stored.get('id')} with metadata {stored.get('metadata')!r}; "
+                        "nothing was sent")
+    out = {"id": stored.get("id"), "status": stored.get("status"), "absolute_url": stored.get("absolute_url")}
+    if status == "draft":
+        return out
+    # 2026-10-21: deliver at a set time (the run itself finishes ~3am ET); Buttondown holds a "scheduled" email.
+    final = {"status": "scheduled", "publish_date": publish_date} if publish_date else {"status": "about_to_send"}
+    sent = _write("PATCH", f"{API}/emails/{stored.get('id')}", final, live=True)
+    return out | {"status": sent.get("status"), "absolute_url": sent.get("absolute_url") or out["absolute_url"]}
+
+
+def _write(method: str, url: str, payload: dict, live: bool = False, ok=(200,)) -> dict:
+    """POST/PATCH. Retries only a 429, where Buttondown did nothing."""
     last = None
-    for i in range(4):
+    for _ in range(4):
         try:
-            r = requests.post(f"{API}/emails", json=payload, headers=_headers(status == "about_to_send"),
-                              timeout=60)
+            r = requests.request(method, url, json=payload, headers=_headers(live), timeout=60)
         except requests.RequestException as exc:
-            # the request may have reached Buttondown and created the email:
-            # never retry blindly. The next run looks for this digest's
-            # metadata in Buttondown before sending again (run.py).
-            raise SendError(f"Buttondown POST failed ({type(exc).__name__}); check the Buttondown dashboard "
+            raise SendError(f"Buttondown {method} failed ({type(exc).__name__}); check the Buttondown dashboard "
                             "before rerunning") from None
         if r.status_code == 429:
             last = _err(r)
             time.sleep(min(int(r.headers.get("Retry-After") or 0) or 10, 60))
             continue
-        if r.status_code != 201:
-            raise SendError(f"Buttondown refused the email: {_err(r)}")
-        j = r.json()
-        if j.get("filters") != payload["filters"]:
-            raise SendError(f"Buttondown created email {j.get('id')} without the {TOPIC!r} topic filter "
-                            f"(got {j.get('filters')!r}); check it in the dashboard now")
-        return {"id": j.get("id"), "status": j.get("status"), "absolute_url": j.get("absolute_url")}
-    raise SendError(f"Buttondown POST failed: {last}")
+        if r.status_code not in ok:
+            raise SendError(f"Buttondown refused the email ({method}): {_err(r)}")
+        return r.json() if r.content else {}
+    raise SendError(f"Buttondown {method} failed: {last}")
 
 
 def recent_digests(days: int = 10) -> list[dict]:

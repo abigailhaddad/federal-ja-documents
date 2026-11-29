@@ -563,56 +563,95 @@ def test_backtest_window_refuses_send(tmp_path):
 
 # ── Buttondown request shape ───────────────────────────────────────────────
 
-def test_buttondown_request(monkeypatch):
-    seen = {}
+class FakeButtondown:
+    """POST /emails, GET /emails/<id>, PATCH /emails/<id>, through requests.request. stored_filters=... makes
+    Buttondown 'lose' the filter on the stored draft."""
+    def __init__(self, stored_filters="same", fail=None):
+        self.calls, self.email, self.stored_filters, self.fail = [], {}, stored_filters, fail
 
-    def post(url, json, headers, timeout):
-        seen.update(url=url, json=json, headers=headers)
-        return SimpleNamespace(status_code=201, json=lambda: {"id": "em_x", "status": "about_to_send",
-                                                               "filters": json["filters"]}, headers={})
+    def __call__(self, method, url, json=None, headers=None, timeout=None, params=None):
+        self.calls.append((method, url, json, dict(headers or {})))
+        if self.fail and self.fail[0] == method:
+            return SimpleNamespace(status_code=self.fail[1], headers={}, content=b"x",
+                                   json=lambda: {"code": "sending_requires_confirmation", "detail": "confirm first"})
+        if method == "POST":
+            self.email = {"id": "em_x", "status": json["status"], "filters": json["filters"],
+                          "metadata": json["metadata"], "absolute_url": "https://b/em_x"}
+            if self.stored_filters != "same":
+                self.email["filters"] = self.stored_filters
+            return SimpleNamespace(status_code=201, headers={}, content=b"x", json=lambda: dict(self.email))
+        if method == "GET":
+            return SimpleNamespace(status_code=200, headers={}, content=b"x", json=lambda: dict(self.email))
+        self.email.update(json)
+        return SimpleNamespace(status_code=200, headers={}, content=b"x", json=lambda: dict(self.email))
+
+
+def _fake(monkeypatch, **kw):
+    fake = FakeButtondown(**kw)
     monkeypatch.setenv("BUTTONDOWN_API_KEY", "k-secret")
-    monkeypatch.setattr(buttondown.requests, "post", post)
+    monkeypatch.setattr(buttondown.requests, "request", fake)
+    return fake
+
+
+def test_buttondown_creates_a_draft_checks_it_then_sends(monkeypatch):
+    fake = _fake(monkeypatch)
     out = buttondown.send_email("S", "B", metadata={"to_watermark": "t"})
-    assert out["id"] == "em_x" and seen["url"] == "https://api.buttondown.com/v1/emails"
-    assert seen["headers"]["Authorization"] == "Token k-secret"
-    assert seen["headers"]["X-Buttondown-Live-Dangerously"] == "true"
-    assert seen["headers"]["X-API-Version"] == "2026-04-01"
-    assert seen["json"]["status"] == "about_to_send" and seen["json"]["metadata"]["kind"] == buttondown.METADATA_KIND
+    assert [c[0] for c in fake.calls] == ["POST", "GET", "PATCH"]
+    post, _, patch = fake.calls
+    assert post[1] == "https://api.buttondown.com/v1/emails" and post[2]["status"] == "draft"
+    assert "X-Buttondown-Live-Dangerously" not in post[3]          # creating can't send
+    assert post[3]["Authorization"] == "Token k-secret" and post[3]["X-API-Version"] == "2026-04-01"
+    assert post[2]["metadata"]["kind"] == buttondown.METADATA_KIND
     # 2026-11-27: the list has several topics; the digest goes to the J&A topic only
-    assert seen["json"]["filters"] == {"predicate": "and", "groups": [], "filters": [
+    assert post[2]["filters"] == {"predicate": "and", "groups": [], "filters": [
         {"field": "subscriber.tags", "operator": "contains", "value": "sub_tag_test_ja"}]}
+    assert patch[1].endswith("/emails/em_x") and patch[2] == {"status": "about_to_send"}
+    assert patch[3]["X-Buttondown-Live-Dangerously"] == "true"
+    assert out == {"id": "em_x", "status": "about_to_send", "absolute_url": "https://b/em_x"}
+
+
+def test_draft_mode_stops_after_the_check(monkeypatch):
+    fake = _fake(monkeypatch)
+    out = buttondown.send_email("S", "B", metadata={}, status="draft")
+    assert [c[0] for c in fake.calls] == ["POST", "GET"] and out["status"] == "draft"
+
+
+def test_send_email_schedules_when_publish_date_given(monkeypatch):
+    fake = _fake(monkeypatch)
+    buttondown.send_email("s", "b", metadata={}, publish_date="2026-10-22T11:00:00Z")
+    assert fake.calls[-1][0] == "PATCH"
+    assert fake.calls[-1][2] == {"status": "scheduled", "publish_date": "2026-10-22T11:00:00Z"}
 
 
 def test_digest_is_not_sent_when_the_topic_tag_is_missing(monkeypatch):
     from topic_mail.core import TopicMailError
-    posted = []
     def missing(topic):
         raise TopicMailError(f"topic {topic!r}: expected exactly one Buttondown tag with that name, found 0")
     monkeypatch.setattr(buttondown, "_topic_tag_id", missing)
-    monkeypatch.setattr(buttondown.requests, "post", lambda *a, **k: posted.append(1))
-    monkeypatch.setenv("BUTTONDOWN_API_KEY", "k")
+    fake = _fake(monkeypatch)
     with pytest.raises(buttondown.SendError, match="J&A digest"):
         buttondown.send_email("S", "B", metadata={})
-    assert posted == []
+    assert fake.calls == []
 
 
-def test_an_email_created_without_the_topic_filter_is_an_error(monkeypatch):
-    monkeypatch.setenv("BUTTONDOWN_API_KEY", "k")
-    monkeypatch.setattr(buttondown.requests, "post", lambda url, json, headers, timeout: SimpleNamespace(
-        status_code=201, headers={}, json=lambda: {"id": "em_y", "status": "about_to_send", "filters": None}))
-    with pytest.raises(buttondown.SendError, match="without the 'J&A digest' topic filter"):
+def test_a_draft_saved_without_the_topic_filter_is_never_sent(monkeypatch):
+    fake = _fake(monkeypatch, stored_filters=None)
+    with pytest.raises(buttondown.SendError, match="without the 'J&A digest' topic filter.*nothing was sent"):
         buttondown.send_email("S", "B", metadata={})
+    assert "PATCH" not in [c[0] for c in fake.calls]
 
 
 def test_buttondown_error_is_loud_and_hides_the_key(monkeypatch):
-    def post(url, json, headers, timeout):
-        return SimpleNamespace(status_code=400, headers={},
-                               json=lambda: {"code": "sending_requires_confirmation", "detail": "confirm first"})
-    monkeypatch.setenv("BUTTONDOWN_API_KEY", "k-secret")
-    monkeypatch.setattr(buttondown.requests, "post", post)
+    _fake(monkeypatch, fail=("POST", 400))
     with pytest.raises(buttondown.SendError) as e:
         buttondown.send_email("S", "B", metadata={})
     assert "sending_requires_confirmation" in str(e.value) and "k-secret" not in str(e.value)
+
+
+def test_a_refused_final_patch_is_an_error(monkeypatch):
+    _fake(monkeypatch, fail=("PATCH", 400))
+    with pytest.raises(buttondown.SendError, match="PATCH"):
+        buttondown.send_email("S", "B", metadata={})
 
 
 def test_state_after_send_keeps_the_later_watermark():
@@ -757,25 +796,6 @@ def test_scheduled_publish_date_7am_eastern():
     assert scheduled_publish_date(early, "now") is None
     winter = datetime(2026, 12, 2, 7, 30, tzinfo=timezone.utc)     # 02:30 EST
     assert scheduled_publish_date(winter, "07:00") == "2026-12-02T12:00:00Z"
-
-
-def test_send_email_schedules_when_publish_date_given(monkeypatch):
-    from federal_ja.digest import buttondown
-    sent = {}
-
-    class R:
-        status_code = 201
-        def json(self):
-            return {"id": "em_1", "status": "scheduled", "filters": sent["filters"]}
-
-    def fake_post(url, json=None, headers=None, timeout=None):
-        sent.update(json)
-        return R()
-
-    monkeypatch.setattr(buttondown.requests, "post", fake_post)
-    monkeypatch.setattr(buttondown, "_headers", lambda live=False: {})
-    buttondown.send_email("s", "b", metadata={}, publish_date="2026-10-22T11:00:00Z")
-    assert sent["status"] == "scheduled" and sent["publish_date"] == "2026-10-22T11:00:00Z"
 
 
 # ── the vendor slot: every named firm, not only the first ──────────────────
