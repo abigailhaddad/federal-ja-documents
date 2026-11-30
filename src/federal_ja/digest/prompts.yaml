@@ -2,7 +2,7 @@
 # The code loads this file. Changing a prompt changes which notices get picked,
 # so give it a new version; every picks.json records the version it used.
 # <<CANDIDATES>> is filled in per run, after the cached instructions.
-version: 2026-11-29.digest4
+version: 2026-11-30.digest5
 
 # Stage 1 (only when there are more candidates than the shortlist): a cheap
 # screen that scores every candidate from a short excerpt.
@@ -94,6 +94,26 @@ subject:
     Give THREE options, from longest to shortest, each a complete subject in this format. The first may be up to <<MAX>> characters; make the last clearly short (about 40 characters). Every option must keep the one most remarkable fact. The code uses the first option that fits and passes its checks.
 
     PICK
+
+# Stage 4 (2026-11-30): a gist that fails ONLY the length check (verify.GIST_MAX_WORDS) is sent back once to be
+# shortened (asked for well under the limit: Haiku can't count words, and asked for the limit itself it often
+# returned the same sentence); the shorter one goes through every gist check again and is dropped if it fails. Before this, one word
+# over (26) left the notice's line with no summary (DHA, Nov 30).
+gist_shorten:
+  model: claude-haiku-5-5
+  max_tokens: 600
+  prompt: |-
+    Each item below is a one-sentence summary of a U.S. federal sole-source notice that is a few words too long. Rewrite each to at most <<MAX>> words: cut at least a third of its words.
+
+    Rules:
+    - Use only words and facts already in that item's sentence. Add nothing, and do not change any name, number or date.
+    - Keep what is being bought and the reason given for not competing it; drop the least important words.
+    - Keep its strength of language: "may" stays "may", "plans to" stays "plans to".
+    - One plain sentence, ending with a period.
+
+    Call the tool record_shortened exactly once, with one entry per item, using its notice_id exactly as given.
+
+    ITEMS
 
 # text: every word a reader sees in the email (render.py; vendor and value labels in candidates.py; where a quote
 # came from in verify.py) and on the web archive and RSS feed (site.py). Not part of any prompt: editing it

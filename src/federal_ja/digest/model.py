@@ -71,6 +71,13 @@ SUBJECT_SCHEMA = {
     "properties": {"options": {"type": "array", "items": {"type": "string"}}}}
 
 
+SHORTEN_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["shortened"],
+    "properties": {"shortened": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["notice_id", "gist"],
+        "properties": {"notice_id": {"type": "string"}, "gist": {"type": "string"}}}}}}
+
+
 class CapError(RuntimeError):
     """The next call could exceed the spend cap."""
 
@@ -267,3 +274,16 @@ def subject_options(pick: dict, c: Candidate, budget: dict, call_fn=None, *, max
         o = " ".join(str(o or "").split())
         out.append(o[len(prefix):].strip() if o.startswith(prefix) else o)
     return out
+
+
+def shorten_gists(too_long: dict[str, str], budget: dict, call_fn=None, *, max_words: int) -> dict[str, str]:
+    """One cheap call (the gist_shorten: stage) for the gists that failed only the length check: {notice_id: shorter
+    gist}. The caller checks each again (verify.check_gist); nothing here is trusted."""
+    if not too_long:
+        return {}
+    call_fn = call_fn or llm.call
+    prompt = CONFIG["gist_shorten"]["prompt"].replace("<<MAX>>", str(max_words))
+    cards = [f"notice_id: {nid}\nSentence: {g}" for nid, g in too_long.items()]
+    raw, _ = _call("gist_shorten", cards, SHORTEN_SCHEMA, "record_shortened", budget, call_fn, prompt=prompt)
+    return {s["notice_id"]: " ".join(str(s.get("gist") or "").split())
+            for s in (raw or {}).get("shortened") or [] if s.get("notice_id") in too_long}

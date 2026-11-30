@@ -964,3 +964,58 @@ def test_digest_workflow_opens_an_issue_when_an_automatic_or_real_send_run_fails
     assert "gh issue list" in run and "gh issue comment" in run and "gh issue create" in run
     # no other job's permissions were narrowed by adding it
     assert "permissions" not in wf and all("permissions" not in j for k, j in wf["jobs"].items() if k != "notify")
+
+
+def _too_long_call(shorter):
+    """A fake model: the screen writes a 26-word gist (over GIST_MAX_WORDS); the shorten stage answers `shorter`."""
+    long = ("Bridge with Optum because the agency lost its contracting staff to the Deferred Resignation Program, "
+            "so the bridge with Optum continues for the agency and the program.")
+    calls = []
+
+    def call(prompt, *, schema, tool_name, model, max_tokens, effort, timeout):
+        calls.append(tool_name)
+        if tool_name == "record_scores":
+            return {"scores": [{"notice_id": "n1", "score": 3, "reason": "r", "gist": long}]}, {"cost_usd": 0.0}
+        if tool_name == "record_shortened":
+            assert "n1" in prompt[1] and long in prompt[1]
+            return {"shortened": [{"notice_id": "n1", "gist": shorter}]}, {"cost_usd": 0.0}
+        return {"picks": []}, {"cost_usd": 0.0}
+    return long, call, calls
+
+
+def test_a_gist_over_the_word_limit_gets_one_shorter_try(tmp_path):
+    # 2026-11-30: DHA's 26-word gist was dropped for one word, leaving the line with no summary.
+    long, call, calls = _too_long_call("Bridge with Optum because the agency lost its contracting staff.")
+    assert len(long.split()) > verify.GIST_MAX_WORDS
+    assert digest_run.run(args(tmp_path, "--dry-run"), reader_factory=FakeReader, revision_fn=lambda: "rev1",
+                          call_fn=call, send_fn=None, recent_fn=lambda: [], now=NOW) == 0
+    out = tmp_path / "out"
+    assert calls.count("record_shortened") == 1
+    assert json.loads((out / "picks.json").read_text())["gists_dropped"] == []
+    assert "Bridge with Optum because the agency lost its contracting staff." in (out / "digest.md").read_text()
+
+
+def test_a_shorter_gist_that_fails_a_check_stays_out(tmp_path):
+    long, call, calls = _too_long_call("Bridge with Accenture.")      # a name the notice doesn't have
+    assert digest_run.run(args(tmp_path, "--dry-run"), reader_factory=FakeReader, revision_fn=lambda: "rev1",
+                          call_fn=call, send_fn=None, recent_fn=lambda: [], now=NOW) == 0
+    out = tmp_path / "out"
+    d = json.loads((out / "picks.json").read_text())["gists_dropped"]
+    assert d[0]["retry"] == "Bridge with Accenture." and "Accenture" in d[0]["retry_reason"]
+    md = (out / "digest.md").read_text()
+    assert "Accenture" not in md and long not in md
+
+
+def test_only_length_failures_are_retried():
+    c = candidate()
+    named = ("Bridge with Accenture " + "word " * 25).strip()       # too long AND a bad name: not retried
+    kept, dropped = verify.verify_gists({"n1": named}, {"n1": c})
+    asked = []
+    kept, dropped = verify.retry_too_long(kept, dropped, {"n1": c}, lambda long: asked.append(long) or {})
+    assert asked == [] and kept == {} and "retry" not in dropped[0]
+    # a failed shorten call leaves the line without a summary, as before
+    kept, dropped = verify.verify_gists({"n1": " ".join(["Optum"] * 26)}, {"n1": c})
+    def boom(long):
+        raise RuntimeError("api down")
+    kept, dropped = verify.retry_too_long(kept, dropped, {"n1": c}, boom)
+    assert kept == {} and dropped[0]["retry"] == "not tried: RuntimeError"

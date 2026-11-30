@@ -244,6 +244,7 @@ def _meta_text(c: Candidate) -> str:
 
 
 GIST_MAX_WORDS = 25
+GIST_SHORTEN_TO = 16   # what a too-long gist's one retry is asked for (run.py): well under the limit
 # Copied from federal-register's fr_ai/llm.py BANNED (2026-11-28): phrases about the model's own input, advice
 # to the reader, and hype. Left out: "provided" ("services provided by" is a normal gist) and the pronouns.
 # Added: the screen prompt's own "no adjectives like 'remarkable'" and the rank prompt's "shocking"/"scandalous".
@@ -355,6 +356,39 @@ def verify_gists(gists: dict, cands: dict[str, Candidate]) -> tuple[dict, list[d
         else:
             kept[nid] = g
     return kept, dropped
+
+
+def only_too_long(problems: list[str]) -> bool:
+    """True when a gist's only problem is its length: the one failure worth a second try (run.py)."""
+    return bool(problems) and all(p.startswith("longer than ") for p in problems)
+
+
+def retry_too_long(kept: dict, dropped: list[dict], cands: dict[str, Candidate], shorten) -> tuple[dict, list[dict]]:
+    """Give gists dropped only for length one shorter try (shorten: {notice_id: gist} -> {notice_id: shorter}).
+    A shorter gist that passes every check is kept; otherwise the item stays dropped, with the second try and its
+    problems recorded."""
+    long = {d["notice_id"]: d["value"] for d in dropped
+            if d.get("what") == "gist" and only_too_long(d["reason"].split("; "))}
+    if not long:
+        return kept, dropped
+    try:
+        shorter = shorten(long)
+    except Exception as exc:   # the retry is a nicety: a failed call leaves the line without a summary, as before
+        return kept, [{**d, "retry": f"not tried: {type(exc).__name__}"} if d["notice_id"] in long else d
+                      for d in dropped]
+    kept, still = dict(kept), []
+    for d in dropped:
+        nid = d["notice_id"]
+        if nid not in long:
+            still.append(d)
+            continue
+        g = shorter.get(nid) or ""
+        problems = check_gist(g, cands[nid]) if g else ["no shorter version returned"]
+        if problems:
+            still.append({**d, "retry": g, "retry_reason": "; ".join(problems)})
+        else:
+            kept[nid] = g
+    return kept, still
 
 
 def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], list[dict]]:

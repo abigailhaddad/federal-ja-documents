@@ -286,6 +286,10 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
     # fails is left out, its notice's line stays
     gists, gists_dropped = verify.verify_gists({k: v.get("gist") for k, v in scores.items()},
                                                {c.notice_id: c for c in cands})
+    # one shorter try for a gist that failed only the length check (2026-11-30), checked again like any gist
+    gists, gists_dropped = verify.retry_too_long(
+        gists, gists_dropped, {c.notice_id: c for c in cands},
+        lambda long: model.shorten_gists(long, budget, call_fn, max_words=verify.GIST_SHORTEN_TO))
     report["gists_dropped"] = gists_dropped
     # the subject (2026-11-29): one Haiku call for the top kept pick, checked like a headline; any failure (cap,
     # model error, every option too long or failing a check) falls back to the headline shortened at a word
