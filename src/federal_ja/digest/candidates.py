@@ -33,7 +33,10 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from importlib.resources import files
 from urllib.parse import quote
+
+import yaml
 
 from ..analysis.data import HF_DATASET, _clean, build_documents
 from ..analysis.text import Document, Page
@@ -50,7 +53,7 @@ SPECIAL_NOTICE_INTENT = re.compile(
 
 NOTICE_COLS = ("notice_id", "sam_link", "title", "agency", "sub_tier", "office", "posted_date", "type",
                "collection_reason", "award_number", "solicitation_number", "description", "first_seen_at",
-               "response_deadline")
+               "response_deadline", "sam_justification_authority")
 # Extraction fields shown to the model (when present). Every factual one
 # passed the extraction's own quote checks; the summary is model-written.
 EXTRACTION_FIELDS = ("is_ja", "vendor", "vendor_quote", "additional_vendors", "estimated_value_usd", "value_basis",
@@ -64,6 +67,22 @@ EXTRACTION_FIELDS = ("is_ja", "vendor", "vendor_quote", "additional_vendors", "e
 # 30 random notices each were read against the document (docs/extras.md).
 CHECKED_FIELDS = ("contractor_named", "gao_protest_numbers", "ceiling_prior_usd", "ceiling_increase_usd",
                   "ceiling_new_usd", "ceiling_increase_quote", "dla_approved_sources", "new_source_approval_quote")
+
+
+# SAM.gov's own description of each justification-authority code (prompts.yaml sam_authority, from GSA's API page).
+SAM_AUTHORITY = {str(k).casefold(): v for k, v in yaml.safe_load(
+    files(__package__).joinpath("prompts.yaml").read_text(encoding="utf-8"))["sam_authority"].items()}
+
+
+def sam_authority_label(meta: dict) -> str | None:
+    """The authority the agency selected on SAM.gov's notice form, as SAM describes it
+    ("far1" -> "FAR 6.302-1 - Only one responsible source (except brand name)"), the bare code when SAM's table
+    has no such code, or None when the notice has none. 2026-11-30: the screen model, which did not see this field,
+    wrote "with no competition reason stated in the notice" for W912CH-27-D-A002, whose form says far1."""
+    code = str(_clean(meta.get("sam_justification_authority")) or "").strip()
+    if not code:
+        return None
+    return SAM_AUTHORITY.get(code.casefold(), code)
 
 
 def _money(v: float) -> str:

@@ -44,7 +44,7 @@ import yaml
 
 from ..collect import config
 from . import archive as ar
-from .render import DATASET_URL, ET, FIELDS_NOTE, FIGURE_SOURCE_NOTE, GISTS_NOTE, PROJECT_URL, SITE_URL
+from .render import DATASET_URL, ET, FIELDS_NOTE, FIGURE_SOURCE_NOTE, GISTS_NOTE, PROJECT_URL, SITE_URL, posted_label
 from .text import T, notices
 
 TITLE = T["site_title"].format(name=T["name"])   # the newsletter is Federal Data Stories; this is its J&A topic
@@ -151,7 +151,7 @@ def signup_form() -> str:
 
 def _pick_html(p: dict) -> str:
     line = " · ".join(x for x in (p.get("org"), p.get("vendor"), p.get("value"), p.get("authority")) if x)
-    bits = [T["posted"].format(date=e(p.get('posted_date')))]
+    bits = [T["posted"].format(date=e(posted_label(p.get('posted_date'))))]
     if p.get("award_number"):
         bits.append(T["award"].format(number=e(p['award_number'])))
     bits.append(f"“{e(p.get('title'))}”")

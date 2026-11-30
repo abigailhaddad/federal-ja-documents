@@ -2,7 +2,7 @@
 # The code loads this file. Changing a prompt changes which notices get picked,
 # so give it a new version; every picks.json records the version it used.
 # <<CANDIDATES>> is filled in per run, after the cached instructions.
-version: 2026-11-30.digest5
+version: 2026-11-30.digest6
 
 # Stage 1 (only when there are more candidates than the shortlist): a cheap
 # screen that scores every candidate from a short excerpt.
@@ -18,9 +18,35 @@ screen:
     - 4-7: somewhat unusual (a sizeable bridge, a protest delay, an odd justification), but not a headline.
     - 0-3: routine: OEM spare parts, brand-name lab or medical equipment, software maintenance or license renewals, leases, utilities, training seats, subscriptions, small purchases, boilerplate sole-source notices with nothing surprising.
 
-    Call the tool record_scores exactly once, with one entry per candidate (use its notice_id exactly as given), a score, a reason of at most 15 words, and a gist: one plain sentence of at most 20 words saying what is being bought and the reason the document gives for not competing it (e.g. "Bridge for TRICARE pharmacy services while a protest of the follow-on is resolved."). The gist must state only what the candidate's text says: no adjectives like "remarkable", no speculation, no dollar figures. Do not skip any candidate.
+    Call the tool record_scores exactly once, with one entry per candidate (use its notice_id exactly as given), a score, a reason of at most 15 words, and a gist: one plain sentence of at most 20 words saying what is being bought and the reason the document gives for not competing it (e.g. "Bridge for TRICARE pharmacy services while a protest of the follow-on is resolved."). The gist must state only what the candidate's text says: no adjectives like "remarkable", no speculation, no dollar figures. If a candidate has a "SAM.gov justification authority" line, the notice states its authority for not competing: never write that no reason or authority is stated; say what the authority is (e.g. "only one responsible source") if the text gives no other reason. Do not skip any candidate.
 
     CANDIDATES
+
+# SAM.gov's code for the justification authority the agency selected on the notice form
+# (notices.parquet sam_justification_authority, from award.justificationAuthority.authority), with SAM's own
+# description of each code: the "Stauth Valid Values" table of GSA's Opportunities API page
+# (https://open.gsa.gov/api/opportunities-api/, read 2026-11-30). Shown to both models on each candidate's card
+# (model.card) and counted as the notice's own metadata by the checks (verify._meta_text). Checked against the
+# extraction's authority_cited at dataset commit 1086e47: far1 notices cite FAR 6.302-1 or its statute in 3,723
+# of 4,474, far2 6.302-2 in 590 of 885, far3 6.302-3 in 45 of 60, far13 FAR 13 in 753 of 1,350; the numeric codes
+# (fair-opportunity exceptions) mostly cite FAR 16.505 or 8.405-6. far6 and far7 often disagree with the document
+# (far7: 31 of 37 cite 6.302-1), so the card says this is the agency's selection on the form. Codes are matched
+# case-insensitively ("FAR1" = "far1"); an unknown code is shown as the bare code.
+sam_authority:
+  "1": Urgency (exception to fair opportunity)
+  "2": Only One Source (except brand name) (exception to fair opportunity)
+  "3": Follow-on Delivery Order Following Competitive Initial Order (exception to fair opportunity)
+  "4": Minimum Guarantee (exception to fair opportunity)
+  "5": Other Statutory Authority (e.g. 8a, etc.) (exception to fair opportunity)
+  brand: FAR 6.302-1(c) - Brand name
+  far1: FAR 6.302-1 - Only one responsible source (except brand name)
+  far2: FAR 6.302-2 - Unusual and compelling urgency
+  far3: FAR 6.302-3 - Industrial mobilization; engineering, developmental or research capability; or expert services
+  far4: FAR 6.302-4 - International agreement
+  far5: FAR 6.302-5 - Authorized or required by statute
+  far6: FAR 6.302-6 - National security
+  far7: FAR 6.302-7 - Public interest
+  far13: FAR 13.5 - Simplified Procedures for One Source
 
 # Stage 2: one call that picks at most five and writes them up.
 rank:

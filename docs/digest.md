@@ -152,6 +152,31 @@ to pick fewer, or none, rather than pad.
   Contract", one for "the document does not state"). The email's note that
   the summaries are "not quote-checked" was removed then; the web archive
   keeps it, since its older issues show unchecked gists.
+  Since 2026-11-30 a gist that says the notice gives no reason for not
+  competing ("with no competition reason stated", "gives no competition
+  reason", `verify.NO_REASON`) fails when the authority is known: SAM.gov's
+  form field `sam_justification_authority` or the extraction's
+  `authority_cited`. Both models now see that form field on each card, with
+  SAM's own description of the code (`sam_authority:` in `prompts.yaml`, from
+  the "Stauth Valid Values" table on GSA's Opportunities API page), and the
+  checks count that description as the notice's metadata. On Nov 30 the
+  gist for W912CH-27-D-A002 said "no competition reason stated" though the
+  form says `far1` (FAR 6.302-1, only one responsible source); of the 693
+  gists in the 35 digests sent through Nov 30, 9 said no reason was given,
+  5 of them for notices with a form authority.
+* **Quotes that stop mid-sentence** (2026-11-30): a verified quote that does
+  not end a sentence runs on to the end of its sentence in the document, when
+  that is at most 25 more words on the same page with no redaction; otherwise
+  a trailing comma, semicolon or colon is dropped and it ends in "…". A
+  sentence the checks quote for a dollar figure no longer ends with the next
+  paragraph's number ("... adequate competition. 3."). Words that the PDF
+  breaks across a line with a hyphen ("mission-/ready") are stored joined
+  without the hyphen ("missionready"): poppler's `pdftotext`, in the reading
+  mode the collection uses, removes line-end hyphens, so the dataset's text
+  and the quotes taken from it say "missionready".
+* **Display** (2026-11-30): the posted date reads "Posted Nov 28", not
+  "Posted 2026-11-28"; SAM's product/service code in front of a title
+  ("6515--", "Q201--") is not shown.
 * **Subject** (2026-11-29): the Haiku subject must fit in 70 characters with
   the prefix and pass the same dollar-figure and number checks as a headline
   (number words included), plus the one-line summaries' names check and

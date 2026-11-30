@@ -8,6 +8,20 @@
 # with a count where there is one), link (the pull request or commit).
 
 entries:
+  - date: "2026-12-01"
+    where: "Email and website"
+    title: "Summaries no longer say \"no reason stated\" when SAM.gov gives the authority"
+    text: >-
+      SAM.gov's justification authority field (the authority the agency picks on the notice form, such as FAR
+      6.302-1, only one responsible source) is now given to Claude with each notice, and a one-line summary
+      that says no reason for not competing is stated is left out when that field or the checked extracted
+      authority is filled in. On Nov 30 the summary for W912CH-27-D-A002 said "with no competition reason
+      stated in the notice" though its form says FAR 6.302-1. Of the 693 summaries in the 35 emails sent
+      through Nov 30, 9 said no reason was given, 5 of them for notices with a form authority. Also: posted
+      dates read "Nov 28", the product/service code in front of a title ("6515--") is not shown, and a quote
+      that stops mid-sentence runs on to the end of its sentence or ends in an ellipsis.
+    link: "https://github.com/abigailhaddad/federal-ja-documents/blob/main/docs/digest.md"
+
   - date: "2026-11-28"
     where: "Email and website"
     title: "One-line summaries are checked; number words count as numbers"

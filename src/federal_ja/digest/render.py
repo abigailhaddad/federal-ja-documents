@@ -134,8 +134,27 @@ _C1 = str.maketrans({"\x96": "\u2013", "\x97": "\u2014", "\x91": "\u2018", "\x92
                      "\x93": "\u201c", "\x94": "\u201d", "\x85": "\u2026"})
 
 
+# The product/service code SAM.gov puts in front of many titles ("6515--", "Q201--", "J--", "AN41-- "): a
+# classification code, not part of the name, so it is not shown (2026-11-30). A single hyphen ("F-15 ...") is kept.
+_PSC_PREFIX = re.compile(r"^\s*[A-Z0-9]{1,4}\s?--\s*")
+
+
 def clean_title(s: str | None) -> str:
-    return (s or "").translate(_C1)
+    """The title as shown: Windows-1252 dashes and quotes mapped, and a leading product/service code dropped
+    ("6515--GE AIRSTRIP CERNER EHRM UPGRADE" -> "GE AIRSTRIP CERNER EHRM UPGRADE")."""
+    t = (s or "").translate(_C1)
+    return _PSC_PREFIX.sub("", t, count=1) or t
+
+
+def posted_label(v) -> str:
+    """A posted date ('2026-11-28' or '2026-11-28 10:00:00') as 'Nov 28' (2026-11-30; it was shown as ISO). Text that
+    does not parse is shown as it is."""
+    v = str(v or "").strip()
+    try:
+        d = datetime.fromisoformat(v[:10])
+    except ValueError:
+        return v
+    return f"{d:%b} {d.day}"
 
 
 def _sam_link(c: Candidate) -> str:
@@ -265,7 +284,7 @@ def pick_block(v: dict) -> list[str]:
     """One pick in the email: headline, the facts line, posted/award/title, the why, the links. The quotes are on
     the web archive only (house rule: no quotes in the email)."""
     line = " · ".join(x for x in (v["org"], v["vendor"], v["value"], v["authority"]) if x)
-    bits = [T["posted"].format(date=v['posted_date'])]
+    bits = [T["posted"].format(date=posted_label(v['posted_date']))]
     if v["award_number"]:
         bits.append(T["award"].format(number=v['award_number']))
     due = due_date(v.get("response_deadline"))

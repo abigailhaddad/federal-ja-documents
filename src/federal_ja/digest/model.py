@@ -28,7 +28,7 @@ from importlib.resources import files
 import yaml
 
 from ..analysis import llm
-from .candidates import DESCRIPTION_PAGE, Candidate
+from .candidates import DESCRIPTION_PAGE, Candidate, sam_authority_label
 
 CONFIG: dict = yaml.safe_load(files(__package__).joinpath("prompts.yaml").read_text(encoding="utf-8"))
 VERSION = CONFIG["version"]
@@ -169,6 +169,9 @@ def card(c: Candidate, max_chars: int) -> str:
              f"Notice type: {m.get('type')}; posted {m.get('posted_date')}"]
     if m.get("award_number"):
         lines.append(f"Award number: {m['award_number']}")
+    auth = sam_authority_label(m)
+    if auth:
+        lines.append(f"SAM.gov justification authority (the agency's selection on the notice form): {auth}")
     e = _ext_line(c.extraction)
     if e:
         lines.append(e)

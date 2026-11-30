@@ -53,7 +53,8 @@ from functools import lru_cache
 
 from ..analysis.extract import amounts_in, looks_like_tier, name_in, value_in_quote
 from ..analysis.text import MIN_QUOTE_WORDS, Document, Page, clean_quote, display_quote, locate_quote, normalize
-from .candidates import DESCRIPTION_PAGE, Candidate, text_unreadable, value_label, vendor_label
+from .candidates import (DESCRIPTION_PAGE, Candidate, sam_authority_label, text_unreadable, value_label,
+                         vendor_label)
 from .text import T
 
 MAX_PICKS = 5
@@ -81,6 +82,7 @@ _WORD_VALUE = {**{w: i + 1 for i, w in enumerate(_ONES)}, **{w: i + 1 for i, w i
 _UNITS = "|".join(sorted(_ONES[:9] + _ONES_TH[:9], key=len, reverse=True))
 _NUMBER_WORD = re.compile(rf"\b(?:(?P<tens>{'|'.join(_TENS)})-(?P<unit>{_UNITS})|"
                           rf"(?P<word>{'|'.join(sorted(_WORD_VALUE, key=len, reverse=True))}))\b", re.I)
+_TRAILING_ENUM = re.compile(r"(?<=[.;:])\s+\(?(?:\d{1,2}|[a-zA-Z]|[ivxIVX]{1,4})[.)]$")
 _SOURCE_SPLIT = re.compile(r"(?<=[.;])\s+(?=[A-Z(])")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(\[])")
 
@@ -139,7 +141,9 @@ def find_amount_passage(doc: Document, targets: list[tuple[float, float]]) -> st
                 words = words[lo:lo + 30]
                 while words and set(words[0]) <= set("|"):
                     words = words[1:]
-            q = " ".join(words)
+            # the next paragraph's number or letter, which the sentence split leaves on the end ("... adequate
+            # competition. 3.", Nov 30 dry run)
+            q = _TRAILING_ENUM.sub("", " ".join(words))
             if len(q.split()) >= MIN_QUOTE_WORDS:
                 return q
     return None
@@ -208,6 +212,34 @@ def _dehyphenated(doc: Document) -> Document:
                                                    _LINE_WRAP_HYPHEN.sub("", p.text)) for p in doc.pages])
 
 
+# A quote that stops mid-sentence (2026-11-30): on Nov 28 one ended "...reviews of competitive proposals," and
+# on Nov 30 one ended "...a procurement action lead time of 381 days" before "plus the time to accomplish
+# repairs." Such a quote is run on to the end of its sentence in the document, if that is at most
+# QUOTE_RUN_ON_WORDS more words on the same page(s) with no redaction; otherwise its trailing comma, semicolon
+# or colon is dropped and it ends in an ellipsis, so it does not read as a whole sentence.
+QUOTE_RUN_ON_WORDS = 25
+_QUOTE_DONE = re.compile(r"[.!?][\"'\u201d\u2019)\]]*$")
+_RUN_ON = re.compile(r"[^.!?]*?[.!?](?:[\"'\u201d\u2019)\]]*)(?=\s|$)")
+
+
+def finish_quote(text: str, pages_text: str) -> str:
+    """``text`` (a verified quote) ending at the end of its sentence (see QUOTE_RUN_ON_WORDS). ``pages_text`` is the
+    text of the page(s) the quote was found on. The added words are the document's own, after normalize()."""
+    q = normalize(text)
+    if not q or _QUOTE_DONE.search(q):
+        return text
+    hay = normalize(pages_text)
+    at = hay.find(q)
+    if at < 0:
+        at = hay.casefold().find(q.casefold())
+    if at >= 0:
+        m = _RUN_ON.match(hay, at + len(q))
+        more = m.group(0) if m else ""
+        if m and len(more.split()) <= QUOTE_RUN_ON_WORDS and "REDACTED" not in more.upper():
+            return clean_quote(text) + more
+    return clean_quote(text).rstrip(",;:\u2014\u2013- ") + "\u2026"
+
+
 def _page_label(cand: Candidate, pages: list[dict]) -> str:
     if not pages:
         return ""
@@ -239,8 +271,31 @@ def _amount_sources(quotes: list[dict], ext: dict) -> list[float]:
 
 
 def _meta_text(c: Candidate) -> str:
+    """The notice's SAM.gov metadata as text, with the form's justification authority as SAM describes it
+    (candidates.sam_authority_label), so a gist may say "only one responsible source" from it."""
     return " ".join(str(c.meta.get(k) or "") for k in ("title", "award_number", "solicitation_number",
-                                                       "posted_date", "agency", "sub_tier", "office"))
+                                                       "posted_date", "agency", "sub_tier", "office")) + \
+        " " + (sam_authority_label(c.meta) or "")
+
+
+# A gist saying the notice gives no reason for not competing (2026-11-30). Rejected when the authority is known:
+# SAM.gov's form field (sam_justification_authority) or the extraction's quote-checked authority_cited. The
+# W912CH-27-D-A002 gist "Firm-fixed-price award for an M240 chute assembly to SAI Industries, with no competition
+# reason stated in the notice." went out for a notice whose form says far1 (FAR 6.302-1, only one responsible source).
+_REASON = r"(?:reason|rationale|justification|basis|authority|explanation)"
+_STATED = r"(?:stated|given|cited|provided|specified|offered|identified|listed|explained)"
+NO_REASON = re.compile(
+    rf"\b(?:no|without(?: a| any)?)\s+(?:[\w-]+\s+){{0,2}}{_REASON}(?:\s+for\s+[\w-]+(?:\s+[\w-]+)?)?\s+"
+    rf"(?:text\s+)?(?:is\s+|was\s+|being\s+)?{_STATED}\b"
+    rf"|\b(?:gives|offers|states|provides|cites|lists|has)\s+no\s+(?:[\w-]+\s+){{0,2}}{_REASON}"
+    rf"|\bno\s+{_STATED}\s+(?:[\w-]+\s+)?{_REASON}"
+    rf"|\bwithout\s+(?:stating|giving|citing|providing|specifying|explaining)\s+(?:a\s+|any\s+|the\s+|why)"
+    rf"|\b{_REASON}(?:\s+for\s+[\w-]+(?:\s+[\w-]+)?)?\s+(?:is\s+|was\s+)?(?:not|never)\s+{_STATED}"
+    rf"|\b(?:does|did)\s+not\s+(?:state|say|explain|give)\s+why", re.I)
+
+
+def authority_known(c: Candidate) -> bool:
+    return bool(sam_authority_label(c.meta) or (c.extraction or {}).get("authority_cited"))
 
 
 GIST_MAX_WORDS = 25
@@ -298,6 +353,9 @@ def check_gist(gist: str, c: Candidate) -> list[str]:
     n = len(gist.split())
     if n > GIST_MAX_WORDS:
         problems.append(f"longer than {GIST_MAX_WORDS} words ({n})")
+    nr = NO_REASON.search(gist)
+    if nr and authority_known(c):
+        problems.append(f"says no reason is stated, but the authority is known: {nr.group(0)!r}")
     return problems + _names_and_phrasing(gist, haystack)
 
 
@@ -418,7 +476,10 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
                 dropped.append({"notice_id": nid, "what": "quote", "value": q.get("text"),
                                 "reason": "not found in the notice text"})
                 continue
-            quotes.append({"text": display_quote(clean_quote(q["text"])), "match": m.match,
+            src = dehyph if m.match == "dehyphenated" else c.doc
+            on = {(pg["resource_id"], pg.get("page_number")) for pg in m.pages}
+            ptext = "\n\n".join(pg.text for pg in src.pages if (pg.resource_id, pg.page_number) in on)
+            quotes.append({"text": display_quote(finish_quote(q["text"], ptext)), "match": m.match,
                            "pages": m.pages, "where": _page_label(c, m.pages),
                            "model_page": q.get("page") or ""})
         for q in (p.get("quotes") or [])[MAX_QUOTES:]:
