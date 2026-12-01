@@ -135,16 +135,16 @@ to pick fewer, or none, rather than pad.
   Federal Data Stories newsletter uses): under $10 million, one decimal with
   no ".0" ("$4.7 million", "$5 million"); $10 million up to $1 billion, whole
   millions ("$136 million" for $135,600,000; "$10 million" for $9,950,000);
-  $1 billion and up, billions with at most two decimals ("$28.95 billion";
-  "$1 billion" for $999,600,000; "$1.01 billion" for $1,005,000,000), half
-  up. Under $1 million amounts are written in full. The value slot uses it,
+  $1 billion and up, billions with one decimal and no ".0" ("$29 billion"
+  for $28,950,000,000; "$1 billion" for $999,600,000; "$1.1 billion" for
+  $1,050,000,000), half up. Under $1 million amounts are written in full. The value slot uses it,
   and a dollar figure the model wrote that matches a source amount ($1
   million or more) must be written this way (or, under $10 million, in full):
-  "$135.6 million", "$135,600,000" and "$29 billion" for $28,950,000,000 fail
+  "$135.6 million", "$135,600,000" and "$28.95 billion" for $28,950,000,000 fail
   (`verify.figure_problem`). So that a pick, sentence, gist or subject is not
   lost for precision alone, `verify.round_figures` first rewrites such a
   figure the way the rule writes the closest matching amount, in the same
-  style ("$29 billion" becomes "$28.95 billion", "$489.86M" becomes
+  style ("$28.95 billion" becomes "$29 billion", "$489.86M" becomes
   "$490M"); kept picks list these under `rounded` in `picks.json`. A figure
   inside quotation marks, and the quotes themselves, stay as the document
   writes them.

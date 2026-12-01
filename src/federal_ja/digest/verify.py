@@ -208,9 +208,9 @@ def figure_problem(text: str, value: float, unit: float, span: tuple[int, int], 
 
     * it must match a source amount (amount_supported: that amount rounded or truncated at the precision written);
     * for a source amount of $1 million or more it must also be written as money.money writes that amount
-      ("$136 million" or "$136M" for $135,600,000; "$28.95 billion" for $28,950,000,000), or, under $10 million,
-      in full ("$4,723,000"). "$135.6 million", "$135,600,000", "$140 million" and "$29 billion" (for
-      $28.95 billion) fail. A figure inside quotation marks, or matching an amount under $1 million, needs only
+      ("$136 million" or "$136M" for $135,600,000; "$29 billion" for $28,950,000,000), or, under $10 million,
+      in full ("$4,723,000"). "$135.6 million", "$135,600,000", "$140 million" and "$28.95 billion" (for
+      $28,950,000,000) fail. A figure inside quotation marks, or matching an amount under $1 million, needs only
       the first check."""
     written = text[span[0]:span[1]]
     cands = [s for s in sources if amount_supported(value, unit, [s])]
@@ -243,7 +243,7 @@ def _style(mult: str) -> str:
 def round_figures(text: str, sources: list[float]) -> tuple[str, list[dict]]:
     """``text`` with each dollar figure that matches a source amount but is not written the way the email writes
     amounts (figure_problem) rewritten as money.money writes the closest matching amount, in the same style
-    (2026-12-01): "$29 billion" -> "$28.95 billion" for $28,950,000,000, "$99,971,714" -> "$100 million",
+    (2026-12-01): "$28.95 billion" -> "$29 billion" for $28,950,000,000, "$99,971,714" -> "$100 million",
     "$489.86M" -> "$490M". So a model that writes the old precision loses no pick, sentence or gist; a figure that
     matches no source amount is left alone and fails the check as before. Returns (text, [{from, to}])."""
     changes = []

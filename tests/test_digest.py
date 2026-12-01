@@ -79,7 +79,7 @@ def test_description_becomes_a_verifiable_page():
 
 def pick(**kw):
     p = {"notice_id": "n1", "headline": "VA loses all its contracting staff to deferred resignation",
-         "why": "The agency says it lost all of its contracting staff. The action is worth $29 billion.",
+         "why": "The agency says it lost all of its contracting staff. The action is worth $28.95 billion.",
          "quotes": [{"text": "The Government lost all of its contracting staff to the \"Deferred Resignation Program\"",
                      "page": "JA_Redacted.pdf, page 1"}],
          "vendor": "Optum Public Sector Solutions, Inc.", "value": "$28,950,000,000", "authority": ""}
@@ -113,17 +113,17 @@ def test_dollar_figures_must_come_from_quotes_or_extraction():
     c = candidate()
     value_q = {"text": "The estimated value of this action is $28,950,000,000 including all options", "page": ""}
     staff_q = pick()["quotes"][0]
-    # a quoted amount at another precision is rewritten the way the email writes amounts (2026-12-01: "$29 billion"
-    # for $28,950,000,000 becomes "$28.95 billion"), not dropped
+    # a quoted amount at another precision is rewritten the way the email writes amounts (2026-12-01: "$28.95 billion"
+    # for $28,950,000,000 becomes "$29 billion", billions to one decimal), not dropped
     picks, _ = verify.verify_picks({"picks": [pick(quotes=[staff_q, value_q])]}, {"n1": c})
-    assert picks and "$28.95 billion" in picks[0]["why"] and "$29 billion" not in picks[0]["why"]
+    assert picks and "$29 billion" in picks[0]["why"] and "$28.95 billion" not in picks[0]["why"]
     # the model's own value (used when the extraction has none) is rounded the same way
-    assert picks[0]["value"] == "$28.95 billion"
-    assert picks[0]["rounded"] == [{"from": "$29 billion", "to": "$28.95 billion"},
-                                   {"from": "$28,950,000,000", "to": "$28.95 billion"}]
+    assert picks[0]["value"] == "$29 billion"
+    assert picks[0]["rounded"] == [{"from": "$28.95 billion", "to": "$29 billion"},
+                                   {"from": "$28,950,000,000", "to": "$29 billion"}]
     # the figure is unquoted but in the document: the code quotes its source sentence
     picks, dropped = verify.verify_picks({"picks": [pick(quotes=[staff_q])]}, {"n1": c})
-    assert "$28.95 billion" in picks[0]["why"]
+    assert "$29 billion" in picks[0]["why"]
     added = picks[0]["quotes"][-1]
     assert added["added_by_code"] and "$28,950,000,000" in added["text"]
     # a figure that is nowhere in the document: the sentence goes
@@ -141,7 +141,7 @@ def test_dollar_figures_must_come_from_quotes_or_extraction():
     picks, _ = verify.verify_picks({"picks": [pick(quotes=[staff_q])]},
                                    {"n1": candidate(ext={"estimated_value_usd": 28_950_000_000.0,
                                                          "value_basis": "total_including_options"})})
-    assert "$28.95 billion" in picks[0]["why"] and picks[0]["value"] == "$28.95 billion (total incl. options)"
+    assert "$29 billion" in picks[0]["why"] and picks[0]["value"] == "$29 billion (total incl. options)"
     # arithmetic (a total the document never states) fails, in the headline it drops the pick
     picks, dropped = verify.verify_picks({"picks": [pick(quotes=[staff_q, value_q], headline="A $57.9 billion deal")]},
                                          {"n1": c})
@@ -211,7 +211,7 @@ def test_render_pick():
     b = render.body(picks, {"n1": c}, 12, {"from_label": "Oct 21", "to_label": "Oct 22", "left_out_old": 3,
                                           "max_age_days": 14})
     assert "## Top item\n\n### VA loses all its contracting staff" in b
-    assert "VETERANS AFFAIRS, DEPARTMENT OF · Optum Public Sector Solutions, Inc. · $28.95 billion " \
+    assert "VETERANS AFFAIRS, DEPARTMENT OF · Optum Public Sector Solutions, Inc. · $29 billion " \
            "(total incl. options) · FAR 6.302-2" in b
     # no quotes in the email (they stay on the web archive)
     assert "The Government lost all of its contracting staff" not in b and "\n>" not in b
@@ -764,11 +764,11 @@ def test_gist_check_names_numbers_length_and_banned_phrases():
     # numbers: digits and number words must be in the notice; dollar figures must match an amount in it
     assert verify.check_gist("Eighty-nine day bridge with Optum.", c) == ["number 'Eighty-nine' not in the notice"]
     assert verify.check_gist("Bridge extended 7 times.", c) == ["number '7' not in the notice"]
-    assert verify.check_gist("Optum services worth $28.95 billion.", c) == []
+    assert verify.check_gist("Optum services worth $29 billion.", c) == []
     # a figure at another precision fails the check; verify_gists rewrites it first (round_gist)
-    assert verify.check_gist("Optum services worth $29 billion.", c) == [
-        "dollar figure '$29 billion' is not rounded the way the email writes amounts (write '$28.95 billion')"]
-    assert verify.round_gist("Optum services worth $29 billion.", c) == "Optum services worth $28.95 billion."
+    assert verify.check_gist("Optum services worth $28.95 billion.", c) == [
+        "dollar figure '$28.95 billion' is not rounded the way the email writes amounts (write '$29 billion')"]
+    assert verify.round_gist("Optum services worth $28.95 billion.", c) == "Optum services worth $29 billion."
     assert verify.check_gist("Optum services worth $31 billion.", c) == ["unsupported dollar figure '$31 billion'"]
     # length and banned phrasing
     p = verify.check_gist(" ".join(["word"] * 26), c)

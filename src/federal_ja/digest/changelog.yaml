@@ -13,8 +13,8 @@ entries:
     title: "Dollar amounts are rounded one way"
     text: >-
       Dollar amounts of $10 million or more are now written in whole millions ("$136 million", not "$135.6
-      million" or "$135,600,000"), and $1 billion or more in billions with at most two decimals ("$28.95
-      billion"); under $10 million with one decimal ("$4.7 million"); under $1 million in full. This is the
+      million" or "$135,600,000"), and $1 billion or more in billions with one decimal ("$264.8 billion",
+      "$29 billion" for $28,950,000,000); under $10 million with one decimal ("$4.7 million"); under $1 million in full. This is the
       rule all the Federal Data Stories newsletters use. It applies to the value shown for each notice and to
       the dollar figures Claude writes in headlines, explanations, summaries and subjects: a figure that
       matches an amount in the document but is written another way is rewritten this way before the checks,

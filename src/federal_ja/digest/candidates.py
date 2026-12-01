@@ -135,7 +135,7 @@ def value_label(e: dict) -> str | None:
     v = _clean(e.get("estimated_value_usd"))
     if isinstance(v, (int, float)) and v == v:
         basis = VALUE_BASIS_LABEL.get(_clean(e.get("value_basis")) or "")
-        # rounded the way the email writes amounts (money.py, 2026-12-01): "$28.95 billion", "$136 million",
+        # rounded the way the email writes amounts (money.py, 2026-12-01): "$29 billion", "$136 million",
         # "$4.7 million"; under $1 million in full ("$782,651"). The document's own figure is in its quote.
         return f"{money(v)} ({basis})" if basis else None
     if _clean(e.get("value_redacted")) is not True:

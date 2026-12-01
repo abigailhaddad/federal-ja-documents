@@ -2,10 +2,10 @@
 
 * under $10 million: millions with one decimal, ".0" dropped ("$4.7 million", "$5 million");
 * $10 million up to $1 billion: whole millions ("$136 million" for $135,600,000; "$10 million" for $9,950,000);
-* $1 billion and up: billions with at most two decimals, trailing zeros dropped ("$28.95 billion", "$2.2 billion",
-  "$1 billion" for $999,600,000, "$1.01 billion" for $1,005,000,000).
+* $1 billion and up: billions with one decimal, ".0" dropped ("$264.8 billion", "$2.2 billion", "$40 billion",
+  "$29 billion" for $28,950,000,000, "$1 billion" for $999,600,000, "$1.1 billion" for $1,050,000,000).
 
-Rounding is half up on the decimal value, not float round() (which gives 1.0 for 1.005). Amounts under $1 million
+Rounding is half up on the decimal value, not float round() (which gives 1.0 for 1.05). Amounts under $1 million
 are not covered by the rule: they are written in full ("$782,651"). Quotes from documents are never changed.
 """
 
@@ -27,7 +27,7 @@ def _s(d: Decimal) -> str:
 
 def round_money_parts(x: float) -> tuple[str, str, str]:
     """(sign, number, unit) for |x| >= $1 million, unit "M" or "B": 135.6e6 -> ("", "136", "M"),
-    999.6e6 -> ("", "1", "B"), 1.005e9 -> ("", "1.01", "B"), -4.7e6 -> ("-", "4.7", "M")."""
+    999.6e6 -> ("", "1", "B"), 1.05e9 -> ("", "1.1", "B"), -4.7e6 -> ("-", "4.7", "M")."""
     sign = "-" if x < 0 else ""
     a = abs(Decimal(repr(float(x))))
     m1 = _q(a / Decimal(10**6), 1)
@@ -36,7 +36,7 @@ def round_money_parts(x: float) -> tuple[str, str, str]:
     m0 = _q(a / Decimal(10**6), 0)
     if m0 < 1000:
         return sign, _s(m0), "M"
-    return sign, _s(_q(a / Decimal(10**9), 2)), "B"
+    return sign, _s(_q(a / Decimal(10**9), 1)), "B"
 
 
 def money(x: float, style: str = "words") -> str:
