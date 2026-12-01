@@ -15,7 +15,12 @@
   ``estimated_value_usd``: the same amount, or that amount rounded or
   truncated at the precision written (for $1,229,179,038.02, "$1.2B",
   "$1.23 billion" and "$1,229,179,038" pass; "$1.3B" and "$1.5B" do not).
-  Sums, conversions and other arithmetic never pass. When the model wrote a
+  Sums, conversions and other arithmetic never pass. For an amount of $1
+  million or more the figure must also be written the way the email writes
+  amounts (money.py: "$316 million" for $315,700,000, not "$315.7 million";
+  figure_problem); round_figures first rewrites a figure that matches but is
+  written at another precision, so nothing is dropped for precision alone
+  (2026-12-01). When the model wrote a
   figure but did not quote its source, the code looks for a sentence of the
   document containing a matching amount (not approval-threshold language)
   and adds it as a quote, so the figure is shown with its source.
@@ -53,6 +58,7 @@ from functools import lru_cache
 
 from ..analysis.extract import amounts_in, looks_like_tier, name_in, value_in_quote
 from ..analysis.text import MIN_QUOTE_WORDS, Document, Page, clean_quote, display_quote, locate_quote, normalize
+from . import money
 from .candidates import (DESCRIPTION_PAGE, Candidate, sam_authority_label, text_unreadable, value_label,
                          vendor_label)
 from .text import T
@@ -186,13 +192,88 @@ def _numbers_ok(text: str, spans: list[tuple[int, int]], haystack: str) -> list[
     return bad
 
 
+# How a figure is written: "million"/"billion" in words, or "M"/"B" letters (money.money's styles)
+_WORD_UNITS = {"million": "M", "billion": "B"}
+_LETTER_UNITS = {"m": "M", "mm": "M", "mil": "M", "b": "B", "bn": "B"}
+
+
+def _in_quotation(text: str, pos: int) -> bool:
+    """True when ``pos`` is inside quotation marks in the model's text (a figure quoted from the document)."""
+    before = text[:pos]
+    return before.count('"') % 2 == 1 or before.rfind("\u201c") > before.rfind("\u201d")
+
+
+def figure_problem(text: str, value: float, unit: float, span: tuple[int, int], sources: list[float]) -> str | None:
+    """None when the dollar figure at ``span`` is fine, else the problem (2026-12-01, money.py):
+
+    * it must match a source amount (amount_supported: that amount rounded or truncated at the precision written);
+    * for a source amount of $1 million or more it must also be written as money.money writes that amount
+      ("$136 million" or "$136M" for $135,600,000; "$28.95 billion" for $28,950,000,000), or, under $10 million,
+      in full ("$4,723,000"). "$135.6 million", "$135,600,000", "$140 million" and "$29 billion" (for
+      $28.95 billion) fail. A figure inside quotation marks, or matching an amount under $1 million, needs only
+      the first check."""
+    written = text[span[0]:span[1]]
+    cands = [s for s in sources if amount_supported(value, unit, [s])]
+    if not cands:
+        return f"unsupported dollar figure {written!r}"
+    if any(abs(s) < money.MILLION for s in cands) or _in_quotation(text, span[0]):
+        return None
+    m = _PROSE_AMOUNT.match(text, span[0])
+    num = (m.group("n1") or m.group("n2")).replace(",", "")
+    mult = (m.group("m1") or m.group("m2") or "").lower()
+    wrote = _WORD_UNITS.get(mult) or _LETTER_UNITS.get(mult)
+    for s in cands:
+        _, n, u = money.round_money_parts(s)
+        if wrote == u and num == n:
+            return None
+        if not mult and u == "M" and float(n) < 10:
+            return None   # under $10 million, written in full
+    return (f"dollar figure {written!r} is not rounded the way the email writes amounts "
+            f"(write {money.money(_closest(value, cands), _style(mult))!r})")
+
+
+def _closest(value: float, cands: list[float]) -> float:
+    return min(cands, key=lambda s: (abs(s - value), s))
+
+
+def _style(mult: str) -> str:
+    return "letters" if mult in _LETTER_UNITS else "words"
+
+
+def round_figures(text: str, sources: list[float]) -> tuple[str, list[dict]]:
+    """``text`` with each dollar figure that matches a source amount but is not written the way the email writes
+    amounts (figure_problem) rewritten as money.money writes the closest matching amount, in the same style
+    (2026-12-01): "$29 billion" -> "$28.95 billion" for $28,950,000,000, "$99,971,714" -> "$100 million",
+    "$489.86M" -> "$490M". So a model that writes the old precision loses no pick, sentence or gist; a figure that
+    matches no source amount is left alone and fails the check as before. Returns (text, [{from, to}])."""
+    changes = []
+    for v, unit, span in reversed(prose_amounts(text)):
+        p = figure_problem(text, v, unit, span, sources)
+        if not p or p.startswith("unsupported"):
+            continue
+        m = _PROSE_AMOUNT.match(text, span[0])
+        mult = (m.group("m1") or m.group("m2") or "").lower()
+        cands = [s for s in sources if amount_supported(v, unit, [s]) and abs(s) >= money.MILLION]
+        new = money.money(_closest(v, cands), _style(mult))
+        end = span[1]
+        while text[end - 1] == ",":   # "to $948,000,000, for": the pattern takes the comma after the figure
+            end -= 1
+        old = text[span[0]:end]
+        if not old.startswith("$"):
+            new = new.replace("$", "", 1)
+        text = text[:span[0]] + new + text[end:]
+        changes.append({"from": old, "to": new})
+    return text, changes[::-1]
+
+
 def check_text(text: str, amount_sources: list[float], haystack: str) -> list[str]:
     """Problems with one piece of model-written text (empty list = fine)."""
     problems = []
     found = prose_amounts(text)
     for v, tol, span in found:
-        if not amount_supported(v, tol, amount_sources):
-            problems.append(f"unsupported dollar figure {text[span[0]:span[1]]!r}")
+        p = figure_problem(text, v, tol, span, amount_sources)
+        if p:
+            problems.append(p)
     for tok in _numbers_ok(text, [s for *_, s in found], haystack):
         problems.append(f"number {tok!r} not in the notice")
     return problems
@@ -341,6 +422,16 @@ def name_in_source(name: str, source: str) -> bool:
     return name in ABBREV and ABBREV[name] in source
 
 
+def gist_sources(c: Candidate) -> list[float]:
+    """The amounts a gist's dollar figure may come from: every amount in the notice's text, and the extraction's."""
+    return _amount_sources([{"text": c.doc.verification_text()}], c.extraction or {})
+
+
+def round_gist(gist: str, c: Candidate) -> str:
+    """The gist with its dollar figures written the way the email writes amounts (round_figures)."""
+    return round_figures(gist, gist_sources(c))[0] if gist and prose_amounts(gist) else gist
+
+
 def check_gist(gist: str, c: Candidate) -> list[str]:
     """Problems with one screen-model gist (empty list = fine)."""
     vt = c.doc.verification_text()
@@ -348,7 +439,7 @@ def check_gist(gist: str, c: Candidate) -> list[str]:
     files = " ".join(sorted({p.filename for p in c.doc.pages if p.filename}))
     # and the text again with words split across a line break rejoined ("Resig-/nation"), as for quotes
     haystack = normalize(vt + " " + _meta_text(c) + " " + files + " " + _LINE_WRAP_HYPHEN.sub("", vt))
-    sources = _amount_sources([{"text": vt}], c.extraction or {}) if prose_amounts(gist) else []
+    sources = gist_sources(c) if prose_amounts(gist) else []
     problems = check_text(gist, sources, haystack)
     n = len(gist.split())
     if n > GIST_MAX_WORDS:
@@ -392,6 +483,7 @@ def choose_subject(options: list, pick: dict, c: Candidate, max_chars: int) -> t
         o = " ".join(str(o or "").split()).rstrip(".")
         if not o:
             continue
+        o, _ = round_figures(o, _amount_sources(pick.get("quotes") or [], c.extraction or {}))
         problems = check_subject(o, pick, c)
         if len(o) > max_chars:
             problems.insert(0, f"longer than {max_chars} characters ({len(o)})")
@@ -408,6 +500,7 @@ def verify_gists(gists: dict, cands: dict[str, Candidate]) -> tuple[dict, list[d
         g = " ".join((g or "").split())
         if not g or nid not in cands:
             continue
+        g = round_gist(g, cands[nid])
         problems = check_gist(g, cands[nid])
         if problems:
             dropped.append({"notice_id": nid, "what": "gist", "value": g, "reason": "; ".join(problems)})
@@ -440,7 +533,7 @@ def retry_too_long(kept: dict, dropped: list[dict], cands: dict[str, Candidate],
         if nid not in long:
             still.append(d)
             continue
-        g = shorter.get(nid) or ""
+        g = round_gist(shorter.get(nid) or "", cands[nid])
         problems = check_gist(g, cands[nid]) if g else ["no shorter version returned"]
         if problems:
             still.append({**d, "retry": g, "retry_reason": "; ".join(problems)})
@@ -511,7 +604,8 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
                     sources = _amount_sources(quotes, ext)
                     added += 1
         haystack = normalize(c.doc.verification_text() + " " + _meta_text(c))
-        headline = " ".join((p.get("headline") or "").split())
+        # dollar figures written at another precision are rewritten the way the email writes amounts (round_figures)
+        headline, rounded = round_figures(" ".join((p.get("headline") or "").split()), sources)
         hp = check_text(headline, sources, haystack)
         if not headline or hp:
             dropped.append({"notice_id": nid, "what": "pick", "value": headline,
@@ -519,6 +613,8 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
             continue
         why_kept = []
         for s in _SENTENCE.split(" ".join((p.get("why") or "").split())):
+            s, r = round_figures(s, sources)
+            rounded += r
             sp = check_text(s, sources, haystack)
             if sp:
                 dropped.append({"notice_id": nid, "what": "why_sentence", "value": s, "reason": "; ".join(sp)})
@@ -546,7 +642,8 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
             mv = p["value"].strip()
             qa = [a for q in quotes for a in amounts_in(q["text"])]
             if any(amount_supported(v, tol, qa) for v, tol, _ in prose_amounts(mv)):
-                value = mv
+                value, r = round_figures(mv, qa)
+                rounded += r
             else:
                 dropped.append({"notice_id": nid, "what": "value", "value": mv,
                                 "reason": "not an amount in a verified quote"})
@@ -562,5 +659,5 @@ def verify_picks(raw: dict, cands: dict[str, Candidate]) -> tuple[list[dict], li
         seen.add(nid)
         kept.append({"notice_id": nid, "rank": len(kept) + 1, "headline": headline, "why": " ".join(why_kept),
                      "quotes": quotes, "vendor": vendor, "value": value, "authority": authority,
-                     "model_rank": i + 1})
+                     "model_rank": i + 1, **({"rounded": rounded} if rounded else {})})
     return kept, dropped

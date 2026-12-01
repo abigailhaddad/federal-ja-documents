@@ -56,7 +56,7 @@ def test_choose_takes_the_first_option_that_fits_and_passes():
             "VA lost all contracting staff, $29 billion",
             "VA lost its staff"]
     chosen, turned = verify.choose_subject(opts, picks[0], c, room)
-    assert chosen == "VA lost all contracting staff, $29 billion"
+    assert chosen == "VA lost all contracting staff, $28.95 billion"   # rewritten the way the email writes amounts
     assert len(turned) == 1 and turned[0]["reason"].startswith(f"longer than {room} characters")
 
 
@@ -126,8 +126,8 @@ def _run(tmp_path, subject_answer):
 
 def test_run_uses_a_passing_written_subject(tmp_path):
     first, rep = _run(tmp_path, ["VA lost all contracting staff, $29 billion"])
-    assert first == f"# {TEXT['subject_prefix']}: VA lost all contracting staff, $29 billion"
-    assert rep["subject_model"]["chosen"] == "VA lost all contracting staff, $29 billion"
+    assert first == f"# {TEXT['subject_prefix']}: VA lost all contracting staff, $28.95 billion"
+    assert rep["subject_model"]["chosen"] == "VA lost all contracting staff, $28.95 billion"
     assert any(c["stage"] == "subject" for c in rep["budget"]["calls"])
 
 

@@ -131,6 +131,23 @@ to pick fewer, or none, rather than pad.
   looks for a sentence of the document that contains a matching amount (not
   approval-threshold language) and adds it as a quote, marked "source of the
   figure above, quoted by the checks"; if there is none, the figure fails.
+* **How amounts are written** (2026-12-01, `digest/money.py`, the rule every
+  Federal Data Stories newsletter uses): under $10 million, one decimal with
+  no ".0" ("$4.7 million", "$5 million"); $10 million up to $1 billion, whole
+  millions ("$136 million" for $135,600,000; "$10 million" for $9,950,000);
+  $1 billion and up, billions with at most two decimals ("$28.95 billion";
+  "$1 billion" for $999,600,000; "$1.01 billion" for $1,005,000,000), half
+  up. Under $1 million amounts are written in full. The value slot uses it,
+  and a dollar figure the model wrote that matches a source amount ($1
+  million or more) must be written this way (or, under $10 million, in full):
+  "$135.6 million", "$135,600,000" and "$29 billion" for $28,950,000,000 fail
+  (`verify.figure_problem`). So that a pick, sentence, gist or subject is not
+  lost for precision alone, `verify.round_figures` first rewrites such a
+  figure the way the rule writes the closest matching amount, in the same
+  style ("$29 billion" becomes "$28.95 billion", "$489.86M" becomes
+  "$490M"); kept picks list these under `rounded` in `picks.json`. A figure
+  inside quotation marks, and the quotes themselves, stay as the document
+  writes them.
 * **Other numbers** in the headline and "why" must appear whole in the
   notice's text or metadata ("24" is not found in "2024"). Since 2026-11-28
   number words and ordinals count too: "one" to "twenty", "first" to

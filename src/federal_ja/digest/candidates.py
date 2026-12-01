@@ -40,6 +40,7 @@ import yaml
 
 from ..analysis.data import HF_DATASET, _clean, build_documents
 from ..analysis.text import Document, Page
+from .money import money
 from .text import T
 
 HF_BASE = f"https://huggingface.co/datasets/{HF_DATASET}/resolve/"
@@ -134,7 +135,9 @@ def value_label(e: dict) -> str | None:
     v = _clean(e.get("estimated_value_usd"))
     if isinstance(v, (int, float)) and v == v:
         basis = VALUE_BASIS_LABEL.get(_clean(e.get("value_basis")) or "")
-        return (f"${v:,.0f}" if v >= 1 else f"${v:,.2f}") + f" ({basis})" if basis else None
+        # rounded the way the email writes amounts (money.py, 2026-12-01): "$28.95 billion", "$136 million",
+        # "$4.7 million"; under $1 million in full ("$782,651"). The document's own figure is in its quote.
+        return f"{money(v)} ({basis})" if basis else None
     if _clean(e.get("value_redacted")) is not True:
         return None
     # "Redacted" only where something says so: the transcription's [REDACTED]
