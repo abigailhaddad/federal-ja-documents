@@ -14,6 +14,7 @@ Daily (GitHub Actions):
 
 Hitting the transcription spend cap (--max-usd, or the projected cost passing it) exits 3 before anything is
 published (2026-12-01), so the daily run fails loudly and no digest is built on a half-transcribed day.
+A yearly archive CSV that cannot be checked also fails the run (2026-12-01; see _remote_sources).
 """
 
 from __future__ import annotations
@@ -92,19 +93,71 @@ def cmd_scan(args, store: Store) -> dict:
     return info
 
 
+# A yearly archive that cannot be checked fails the run (2026-12-01, Abigail's rule: if a source can't be
+# read, no email goes out). It used to log a warning and carry on, so the day's data was published, and the
+# digest built, without that archive's changes. A failed collect job blocks the digest's send
+# (digest/upstream.py). Two cases do not fail:
+#  - a transient network error: the HEAD is retried (ARCHIVE_HEAD_ATTEMPTS). The only "not available" in
+#    94 logged daily runs, Oct 17-Dec 1 2026, was a single connection reset (run 44992885549, Nov 22).
+#  - HTTP 404 for the CURRENT fiscal year's archive during October, the FY's first month, in case SAM has
+#    not created the new year's file yet. Not observed: FY2027's file was already there on Oct 17 2026, the
+#    first run with a log. A 404 for an earlier year, or after October, fails.
+ARCHIVE_HEAD_ATTEMPTS = 3
+ARCHIVE_HEAD_WAIT_S = 20
+
+
+def _today() -> dt.date:
+    return dt.date.today()
+
+
+def _head_with_retries(url: str, attempts: int | None = None, wait_s: float | None = None) -> dict:
+    import time
+
+    import requests
+
+    attempts = attempts or ARCHIVE_HEAD_ATTEMPTS
+    wait_s = ARCHIVE_HEAD_WAIT_S if wait_s is None else wait_s
+    for i in range(attempts):
+        try:
+            return head_etag(url)
+        except requests.HTTPError as e:
+            code = e.response.status_code if e.response is not None else None
+            if code is not None and code < 500 and code != 429:
+                raise  # 403/404: retrying will not change the answer
+            last = e
+        except requests.RequestException as e:
+            last = e
+        if i + 1 < attempts:
+            log.info("HEAD %s failed (%s); retrying in %ss", url, last, wait_s)
+            time.sleep(wait_s)
+    raise last
+
+
+def _archive_not_published_yet(label: str, exc: Exception, current_fy: int, today: dt.date) -> bool:
+    resp = getattr(exc, "response", None)
+    return (getattr(resp, "status_code", None) == 404 and label == config.archive_label(current_fy)
+            and today.month == 10)
+
+
 def _remote_sources(args, store: Store, start: dt.date) -> list:
     items = [(config.ACTIVE_LABEL, config.ACTIVE_CSV_URL)]
     for fy in sorted(config.archive_fiscal_years(start), reverse=True):
         items.append((config.archive_label(fy), config.archive_url(fy)))
     sources = []
+    current_fy = config.fiscal_year(_today())
     for label, url in items:
         try:
-            meta = head_etag(url)
+            meta = _head_with_retries(url)
         except Exception as e:  # noqa: BLE001
             if label == config.ACTIVE_LABEL:
                 raise
-            log.warning("archive %s not available: %s", label, e)
-            continue
+            if _archive_not_published_yet(label, e, current_fy, _today()):
+                log.warning("archive %s not published yet (new fiscal year): %s", label, e)
+                store.state.setdefault("archives_not_published", {})[label] = pipeline.now_iso()
+                continue
+            raise SystemExit(f"archive {label} could not be checked: {e}. Not merging: a run without this "
+                             "archive's changes would publish (and the digest would send) as if it were "
+                             "complete. Rerun the collection once SAM's S3 bucket answers.") from e
         prev = store.state["sources"].get(label, {})
         is_archive = label != config.ACTIVE_LABEL
         if is_archive and args.archives == "never":

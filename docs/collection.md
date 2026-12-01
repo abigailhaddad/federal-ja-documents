@@ -289,7 +289,10 @@ uv run ja-collect --workdir $W stream
 1. downloads only the table files from Hugging Face (not the stored files);
 2. streams today's active CSV, plus any yearly archive whose ETag changed
    since the last run (so archives are picked up once a week, after SAM
-   refreshes them);
+   refreshes them). An archive whose check fails (after three tries) fails
+   the run, so nothing is published and no digest is sent from it; the one
+   exception is a 404 for the new fiscal year's archive during October, before
+   SAM may have created that file;
 3. fetches attachment lists, and SAM's award block (`sam_award_*`), for new
    notices and for notices whose CSV row changed (a cheap signal that the
    notice was edited);
