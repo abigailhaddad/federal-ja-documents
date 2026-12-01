@@ -114,7 +114,8 @@ The CSVs are read as latin-1 with the csv field-size limit raised.
   matters: many J&As are typed documents with one or more pages rasterized
   (often the redacted or signed pages), and a whole-document rule would lose
   them. PNG/JPEG attachments are transcribed as one page. Tokens and cost are
-  recorded per document; a spend cap (`--max-usd`) stops a run.
+  recorded per document; hitting the spend cap (`--max-usd`) stops a run and
+  exits 3.
 
 ## Dataset layout (Hugging Face)
 
@@ -292,8 +293,9 @@ uv run ja-collect --workdir $W stream
 3. fetches attachment lists, and SAM's award block (`sam_award_*`), for new
    notices and for notices whose CSV row changed (a cheap signal that the
    notice was edited);
-4. downloads new files, extracts text, transcribes new scanned PDFs within the
-   day's spend cap;
+4. downloads new files, extracts text, transcribes new scanned PDFs under the
+   day's spend cap (hitting it fails the run before step 5, so nothing is
+   published and no digest is sent from it);
 5. commits the new files and updated tables to Hugging Face.
 
 The schedule is gated by the repository variable `DAILY_ENABLED` (off unless
@@ -379,10 +381,12 @@ The model name and every prompt are in [prompts.yaml](https://github.com/abigail
 
 * **Extractions** (`analysis/extractions.parquet`) are refreshed after each
   successful daily collection run: notices with no row at the current prompt
-  version are extracted, newest posted first, until that run's spend cap,
-  and the table is republished. Each row says its `extract_version` and the
+  version are extracted, newest posted first, and the table is republished.
+  If they do not all fit under that run's spend cap the run fails (exit 3)
+  before publishing. Each row says its `extract_version` and the
   dataset commit it was read from (`dataset_revision`). When the prompt
-  changes, older rows are re-extracted the same way, a cap's worth per run.
+  changes, every row needs re-extracting: run the workflow by hand with a
+  larger cap first.
   The current prompt is `2026-10-21.extract6`; until its backfill finishes
   (expected within a few days of 2026-10-21), rows from the older
   `2026-10-17.extract2` prompt, which have none of the newer fields, sit

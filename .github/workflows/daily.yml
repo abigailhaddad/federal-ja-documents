@@ -18,8 +18,14 @@ on:
         description: "Yearly archive CSVs: auto (only when their ETag changed), always, never"
         default: auto
       max_usd:
-        description: "Transcription spend cap for this run (USD)"
-        default: "2"
+        # 2026-12-01: was 2. Largest real spend, 95 runs Oct 17-Dec 1 2026: $2.00 on Oct 26 (run 40278734764,
+        # 1,784 documents waiting; it hit the old cap with 382 left) plus $0.44 for the rest that afternoon (run
+        # 40325962260), so that day needed about $2.44. Largest run that did not hit the cap: $0.57 (run
+        # 39035955582, Oct 17). Since Oct 27 no run passed $0.09. $8 is over 3x $2.44. Hitting it exits 3
+        # before the publish step: the run fails, nothing is published, no digest is built on it.
+        # Also set in cron-trigger/worker.js (the Worker's dispatch), which must be redeployed to change.
+        description: "Transcription spend cap for this run (USD); hitting it fails the run before publishing"
+        default: "8"
       publish:
         description: "Publish to Hugging Face"
         type: boolean
@@ -65,7 +71,7 @@ jobs:
           fi
           uv run ja-collect --workdir work daily \
             --archives "${{ inputs.archives || 'auto' }}" \
-            --max-usd "${{ inputs.max_usd || '2' }}" \
+            --max-usd "${{ inputs.max_usd || '8' }}" \
             --links \
             $PUBLISH_FLAG | tee run_summary.json
       - name: Disk usage

@@ -6,7 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       max_usd:
-        description: "Spend cap for this run (USD)"
+        # 2026-12-01: left at 40. Manual only, sends no email and publishes nothing; its one run (39080334939,
+        # Oct 17) was cancelled and left no log, so there is no observed spend to size it from. Hitting it now
+        # fails the run (exit 3) instead of passing quietly.
+        description: "Spend cap for this run (USD); hitting it fails the run"
         default: "40"
       workers:
         description: "Documents reviewed in parallel"
@@ -27,10 +30,16 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - name: Tag
+        shell: bash
         run: |
           args=(--out work/tags --max-usd "${{ inputs.max_usd }}" --workers "${{ inputs.workers }}")
           if [ -n "${{ inputs.since }}" ]; then args+=(--since "${{ inputs.since }}"); fi
-          uv run python -m federal_ja.analysis tag "${args[@]}" 2> >(tee work_tag.log >&2) || echo "some documents failed; see log"
+          # exit 1 = some documents failed (see the log); 3 = the spend cap was hit, which fails the run
+          set +e
+          uv run python -m federal_ja.analysis tag "${args[@]}" 2> >(tee work_tag.log >&2)
+          rc=$?
+          set -e
+          if [ "$rc" -eq 1 ]; then echo "some documents failed; see log"; elif [ "$rc" -ne 0 ]; then exit "$rc"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

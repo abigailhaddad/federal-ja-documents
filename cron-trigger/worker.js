@@ -22,8 +22,10 @@ async function dispatch(env) {
       "X-GitHub-Api-Version": "2022-11-28",
       "User-Agent": "federal-ja-cron-trigger",
     },
-    // the same inputs the scheduled run uses (publish to Hugging Face)
-    body: JSON.stringify({ ref: "main", inputs: { publish: "true", archives: "auto", max_usd: "2" } }),
+    // the same inputs the scheduled run uses (publish to Hugging Face). max_usd: the transcription spend cap,
+    // the same value as daily.yml's default (2026-12-01: was "2"; the evidence is in daily.yml). Hitting it
+    // fails the run before anything is published.
+    body: JSON.stringify({ ref: "main", inputs: { publish: "true", archives: "auto", max_usd: "8" } }),
   });
   if (r.status !== 204) {
     // a thrown error marks the cron invocation failed in the Cloudflare dashboard

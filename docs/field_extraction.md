@@ -482,7 +482,8 @@ ticked.
    full stored record.
 2. **Extract.** The run extracts every in-scope notice that has no row
    matching the current model, `extract_version` and effort. The newest
-   posted go first. It stops at `--max-usd`, which defaults to $2.
+   posted go first. If they do not all fit under `--max-usd` (the workflow
+   default is $5 since 2026-12-01) the run exits 3 and fails before step 3.
    - A notice whose model call fails is retried on the next run.
 3. **Build and publish.** `extract-table --publish` rebuilds the table:
    - one row per notice;
@@ -505,13 +506,15 @@ ticked.
 
 ### Cost
 
-- **Backfill after enabling.** The first runs re-extract the whole table at
-  about $2 a day. That is about 20 days and about $40 in all.
+- **Backfill after enabling.** Re-extracting the whole table cost about $40
+  at list prices; it is now done by hand with a large `max_usd`, since a daily
+  run that cannot fit everything fails (2026-12-01).
 - **After the backfill.** Only new notices are extracted: about 31 a day
   were posted in the 30 days to 2026-10-19, about $0.13 a day. That count
   includes Special Notices, which have no extraction rows today: 163 of
   them have usable text, about $0.70.
-- **Every later prompt-version bump** starts another backfill.
+- **Every later prompt-version bump** needs another by-hand backfill before
+  the next daily run.
 
 ### Batch mode (2026-10-26)
 
@@ -529,7 +532,8 @@ request is the same as the one-at-a-time call, and so are the answer checks.
   cost fits under `--max-usd` (`extract.estimate_batch_cost`). The estimate
   is set near the 90th percentile of the extract6 validation runs. On the
   4,753 notices waiting on 2026-10-26 it averaged $0.0040 a notice ($18.97
-  in all), so $2 is about 500 notices. The actual cost should be about half
+  in all), so $2 is about 500 notices ($5, the daily default since
+  2026-12-01, about 1,250). The actual cost should be about half
   that. At list price, the 323 notices extracted on 2026-10-26 averaged
   $0.0034; halved, that is $0.0017. `extract --batch --dry-run` prints the
   estimate for everything still to do (`batch_estimated_usd_all`).

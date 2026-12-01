@@ -292,7 +292,9 @@ def test_cli_extras_caps_on_the_estimate_stores_records_and_leaves_extractions_a
     out = tmp_path / "out"
     args = ["extras", "--batch", "--out", str(out), "--data-dir", str(dd), "--max-usd", str(one * 3.5)]
     assert cli.main(args + ["--dry-run"]) == 0 and not sent and not (out / "extras.jsonl").exists()
-    assert cli.main(args) == 1                       # 3 of 5 fit under the cap; one of them failed
+    # 3 of 5 fit under the cap: the 2 left unsent are a cap hit, exit 3 (the workflow fails before publishing;
+    # 2026-12-01); what came back is kept
+    assert cli.main(args) == cli.SPEND_CAP_EXIT
     assert len(sent) == 1 and len(sent[0]) == 3
     recs = [json.loads(ln) for ln in (out / "extras.jsonl").read_text().splitlines()]
     assert len(recs) == 2 and all(r["dataset_revision"] == "abc" and r["extras_version"] == extras.EXTRAS_VERSION

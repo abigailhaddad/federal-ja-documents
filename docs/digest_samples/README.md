@@ -28,7 +28,9 @@ Total $0.71 for the seven days (mean $0.10/day). The backtest ran with
 `--max-usd 0.18` per day so that it and an earlier run of the same seven days
 (first prompt version, $0.74) stayed under $2.00 together even in the worst
 case; on the larger days that cap trimmed the ranking shortlist from 20 to 17-19
-candidates. The production default (`--max-usd 0.35`) sends all 20.
+candidates. Production no longer cuts the shortlist: since 2026-12-01 a run
+whose next call would pass its cap (default `--max-usd 1.00`) fails and sends
+nothing.
 
 Extraction rows: at this dataset commit the notices first seen Oct 18-21 had
 none yet (the extraction backfill was running; 31 of 34, 25 of 27 and 17 of 17

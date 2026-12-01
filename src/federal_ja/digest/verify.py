@@ -525,6 +525,9 @@ def retry_too_long(kept: dict, dropped: list[dict], cands: dict[str, Candidate],
     try:
         shorter = shorten(long)
     except Exception as exc:   # the retry is a nicety: a failed call leaves the line without a summary, as before
+        from .model import CapError
+        if isinstance(exc, CapError):   # ...but not the spend cap (2026-12-01): that fails the run, nothing sent
+            raise
         return kept, [{**d, "retry": f"not tried: {type(exc).__name__}"} if d["notice_id"] in long else d
                       for d in dropped]
     kept, still = dict(kept), []

@@ -15,9 +15,10 @@ character cap; the SAM.gov description is added at the end (truncated).
   screen (Haiku) scores every one from a short excerpt in batches and the
   top-scored ``shortlist`` go on (ties: newer posting first).
 * Before each call the worst case (input estimate + max_tokens of output) is
-  checked against what is left of ``--max-usd``; if the ranking call would
-  not fit, the shortlist is cut until it does, and if even five candidates do
-  not fit the run stops (CapError) and sends nothing.
+  checked against what is left of ``--max-usd``. If any call would not fit, the
+  run stops (CapError) and sends nothing (2026-12-01, Abigail's rule: hitting
+  the spend cap fails the run loudly; nothing is cut to make it fit, and no
+  email goes out with less in it).
 """
 
 from __future__ import annotations
@@ -79,7 +80,8 @@ SHORTEN_SCHEMA = {
 
 
 class CapError(RuntimeError):
-    """The next call could exceed the spend cap."""
+    """The next call could exceed the spend cap. Never caught on the way to a send: the run fails and sends
+    nothing."""
 
 
 def excerpt(c: Candidate, max_chars: int) -> tuple[str, int, int]:
@@ -237,18 +239,12 @@ def shortlist(cands: list[Candidate], scores: dict[str, dict], n: int) -> list[C
     return sorted(cands, key=lambda c: -scores.get(c.notice_id, {"score": -1})["score"])[:n]
 
 
-def rank(cands: list[Candidate], budget: dict, call_fn=None, min_keep: int = 5) -> tuple[dict, list[Candidate]]:
-    """One ranking call. Returns (raw answer, the candidates actually sent)."""
+def rank(cands: list[Candidate], budget: dict, call_fn=None) -> tuple[dict, list[Candidate]]:
+    """One ranking call over every candidate given (the shortlist). Returns (raw answer, the candidates sent).
+    If its worst case would pass the spend cap, CapError: the shortlist is never cut to fit."""
     call_fn = call_fn or llm.call
-    cfg = CONFIG["rank"]
     sent = list(cands)
-    while True:
-        cards = [card(c, RANK_CHARS) for c in sent]
-        worst = est_cost(cfg["model"], len(cfg["prompt"]) + 2 + sum(len(x) + 2 for x in cards), cfg["max_tokens"])
-        if budget["spent"] + worst <= budget["max_usd"] or len(sent) <= min_keep:
-            break
-        sent = sent[:-1]
-    raw, _ = _call("rank", cards, RANK_SCHEMA, "record_picks", budget, call_fn)
+    raw, _ = _call("rank", [card(c, RANK_CHARS) for c in sent], RANK_SCHEMA, "record_picks", budget, call_fn)
     return raw, sent
 
 

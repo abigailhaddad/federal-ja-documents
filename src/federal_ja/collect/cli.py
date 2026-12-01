@@ -10,7 +10,10 @@ Backfill (local):
   ja-collect publish --workdir W --mode full --delete-stale
 
 Daily (GitHub Actions):
-  ja-collect daily --workdir W --max-usd 2 --publish
+  ja-collect daily --workdir W --max-usd 8 --publish
+
+Hitting the transcription spend cap (--max-usd, or the projected cost passing it) exits 3 before anything is
+published (2026-12-01), so the daily run fails loudly and no digest is built on a half-transcribed day.
 """
 
 from __future__ import annotations
@@ -374,12 +377,17 @@ def _transcriber(max_usd: float):
     return Transcriber(budget=BudgetTracker(max_usd))
 
 
+SPEND_CAP_EXIT = 3
+
+
 def cmd_transcribe(args, store: Store) -> dict:
     """Transcribe image-only pages, fetching files from HF when not local.
 
     Stops when spend reaches --max-usd, and also (after the first
     --project-after pages) as soon as the projected total for all candidate
-    pages would exceed --max-usd."""
+    pages would exceed --max-usd. Either one is hitting the spend cap: the
+    work done is saved in the workdir, the summary is printed, and the command
+    exits SPEND_CAP_EXIT, so `daily` never reaches its publish step."""
     from . import hf_sync
 
     if getattr(args, "redo_chunked", False):
@@ -413,6 +421,14 @@ def cmd_transcribe(args, store: Store) -> dict:
     out["spent_usd"] = tr.budget.spent_usd
     _record_run(store, "transcribe", out)
     store.save()
+    if out.get("stopped_on_budget") or out.get("projection_stop"):
+        json.dump({"transcribe": out}, sys.stdout, indent=2, default=str)
+        sys.stdout.write("\n")
+        print(f"SPEND CAP: transcription stopped at ${out['spent_usd']:.4f} of the ${args.max_usd:.2f} cap"
+              + (f" (projected ${out['projected_usd']:.2f})" if out.get("projection_stop") else "")
+              + f" ({len(cands)} documents were candidates); nothing published. Rerun with a higher --max-usd.",
+              file=sys.stderr)
+        raise SystemExit(SPEND_CAP_EXIT)
     return out
 
 

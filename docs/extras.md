@@ -132,6 +132,6 @@ Also not published: unit price and quantity, GAO decisions cited as precedent, t
 
 `extras_record_json` stores the call's record cut down to the published fields (`extras.public_record`): the model's answers for those kinds only, what the checks kept, and the bookkeeping the daily run needs (model, prompt version, effort, document length, cost). The facts that are not published are not in it. The full records of the 2026-11-10 run are kept outside the dataset.
 
-The daily job (`extract-daily.yml`) runs the call after the extraction for notices that have a table row, are J&As, and have no record, one call at a time, under `second_call_max_usd` (default $0.25, about 80 notices by the estimate; about $0.04 a day actual).
+The daily job (`extract-daily.yml`) runs the call after the extraction for notices that have a table row, are J&As, and have no record, one call at a time, under `second_call_max_usd` (default $0.50 since 2026-12-01, about 170 notices by the estimate; about $0.04 a day actual). Notices left unsent because the estimate did not fit fail the run (exit 3) before the table is published.
 
 A column added here needs an entry in `src/federal_ja/digest/changelog.yaml` (the Changes page on woah-jas.abigailhaddad.com) in the same pull request.

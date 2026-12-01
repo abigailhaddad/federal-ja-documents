@@ -353,11 +353,14 @@ In the 7-day backtest ([`digest_samples/`](digest_samples/README.md)): $0.01-0.1
 a day, $0.10 on average, almost all of it the one Sonnet ranking call (about
 40,000 input tokens for 20 candidates, 750-1,700 output tokens); the Haiku
 screen costs under a cent per 40 candidates, and the Haiku subject call about
-$0.0001-0.0003 (about 1,550 input and 100 output tokens). `--max-usd` (default 0.35) caps a
+$0.0001-0.0003 (about 1,550 input and 100 output tokens). `--max-usd` (default 1.00) caps a
 run: before each call the worst case (estimated input plus the full output
-allowance) is checked against what is left, the ranking shortlist is cut until
-it fits, and if even five candidates do not fit the run stops and sends
-nothing.
+allowance) is checked against what is left, and if any call would not fit the
+run fails and sends nothing (2026-12-01; nothing is cut to make it fit). The
+largest real run Oct 25-Dec 1 2026 cost $0.17. Before a real send the workflow
+also checks the latest collection and extraction runs
+(`federal_ja.digest.upstream`): if either failed, for example by hitting its
+own spend cap, nothing is sent and the run fails.
 
 ## Turning it on
 

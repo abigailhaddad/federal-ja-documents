@@ -3,8 +3,15 @@ name: Daily experimental field extraction
 # Runs after each successful daily collection run and extracts fields only
 # for notices that have no row at the current prompt version
 # (extract_version in prompts.yaml), under a spend cap, then publishes the
-# updated analysis/extractions.parquet. Rows from an older prompt version are
-# re-extracted the same way, oldest-posted last, a cap's worth per run.
+# updated analysis/extractions.parquet.
+#
+# Spend cap (2026-12-01): hitting it (notices left unsent because their
+# estimated cost did not fit) exits 3, which fails the run before the table is
+# published, and the digest then refuses to send (digest/upstream.py). After a
+# prompt-version bump every row needs re-extracting (about $50 at batch
+# estimates for 12,500 notices), far over the daily cap: run this workflow by
+# hand with a larger max_usd first, as on 2026-10-21 ($14 runs) and
+# 2026-10-26 ($10), or the daily runs fail until that backlog is done.
 #
 # The automatic run is OFF until the repository variable
 # EXTRACT_DAILY_ENABLED is set to "true" (Settings -> Secrets and variables
@@ -15,9 +22,7 @@ name: Daily experimental field extraction
 #
 # Before enabling: the dataset card (collect/card.py) and README still say
 # the analysis/ tables are a snapshot "not refreshed daily" and list the
-# extract2 columns; update them in the same change. The first runs after a
-# prompt-version bump re-extract the whole table, a cap's worth per run
-# (about $40 in all for extract3, see docs/field_extraction.md).
+# extract2 columns; update them in the same change.
 on:
   workflow_run:
     workflows: ["Daily J&A collection"]
@@ -25,8 +30,12 @@ on:
   workflow_dispatch:
     inputs:
       max_usd:
-        description: "Extraction spend cap for this run (USD)"
-        default: "2"
+        # 2026-12-01: was 2. The cap is checked against the batch estimate before anything is sent. Largest
+        # automatic run, 89 runs Oct 21-Dec 1 2026: estimate $1.50, spent $1.47, 369 notices (run 40331943618,
+        # Oct 26, the day after a re-extraction backfill). Since Oct 27 no automatic run's estimate passed $0.18
+        # (run 41982201228, Nov 5, 47 notices). $5 is over 3x $1.50. Hitting it exits 3: the run fails.
+        description: "Extraction spend cap for this run (USD); hitting it fails the run before publishing"
+        default: "5"
       publish:
         description: "Publish analysis/extractions.parquet to Hugging Face"
         type: boolean
@@ -40,17 +49,21 @@ on:
         default: "4"
       second_call_max_usd:
         # 2026-11-11: the second call (extras.py) for notices that have a row
-        # but no second-call record. Estimates run about $0.003 a notice
-        # (actual about $0.0013), so $0.25 is about 80 notices, more than a
-        # day's new ones. 0 skips it.
-        description: "Second-call spend cap for this run (USD)"
-        default: "0.25"
+        # but no second-call record. The cap is checked against the estimate
+        # (about $0.003 a notice; actual about $0.0013) before anything is sent.
+        # 2026-12-01: was 0.25. Largest run, Nov 12-Dec 1 2026: estimate
+        # $0.086, spent $0.035, 27 notices (run 44252341311, Nov 18). $0.50 is
+        # about 5.8x that estimate (about 170 notices). Hitting it exits 3: the
+        # run fails. 0 skips the call.
+        description: "Second-call spend cap for this run (USD); hitting it fails the run before publishing"
+        default: "0.50"
       batch:
         # 2026-10-26: the Message Batches API bills every token at half price.
         # One batch per run (plus a retry batch), canceled after 200 minutes
-        # with what came back kept. The spend cap picks how many notices go in
-        # from a per-notice estimate (extract.estimate_batch_cost), so $2 is
-        # about 500 notices. The automatic run always uses batch mode.
+        # with what came back kept. The spend cap is checked against a
+        # per-notice estimate (extract.estimate_batch_cost, about $0.004 a
+        # notice), so $5 is about 1,250 notices; more waiting than that is a
+        # cap hit and fails the run. The automatic run always uses batch mode.
         description: "Use the Message Batches API (half price, slower)"
         type: boolean
         default: true
@@ -82,14 +95,14 @@ jobs:
           # exit 1 means some notices' model calls failed: they are retried on
           # the next run and the rest are still published. Anything else stops
           # (exit 2 in batch mode: the batch could not be created at all, e.g.
-          # no API credit).
+          # no API credit; exit 3: the spend cap was hit).
           BATCH_FLAG=""
           if [ "${{ github.event_name }}" = "workflow_run" ] || [ "${{ inputs.batch }}" = "true" ]; then
             BATCH_FLAG="--batch"
           fi
           set +e
           uv run python -m federal_ja.analysis extract --seed-from-hf --out work/extract $BATCH_FLAG \
-            --max-usd "${{ inputs.max_usd || '2' }}" --workers "${{ inputs.workers || '4' }}" 2> >(tee extract.log >&2)
+            --max-usd "${{ inputs.max_usd || '5' }}" --workers "${{ inputs.workers || '4' }}" 2> >(tee extract.log >&2)
           rc=$?
           set -e
           if [ "$rc" -gt 1 ]; then exit "$rc"; fi
@@ -102,7 +115,8 @@ jobs:
           # count as done, so this sends only new notices. One call at a time,
           # not a batch: a day's handful costs cents and a batch can take hours.
           # exit 1 = some calls failed (retried next run); the rest are kept.
-          CAP="${{ inputs.second_call_max_usd || '0.25' }}"
+          # exit 3 = the spend cap was hit: the run fails before publishing.
+          CAP="${{ inputs.second_call_max_usd || '0.50' }}"
           if [ "$CAP" = "0" ]; then echo "second call skipped (cap 0)"; exit 0; fi
           set +e
           uv run python -m federal_ja.analysis extras --out work/extract --only-with-extraction \

@@ -53,7 +53,13 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     mode.add_argument("--dry-run", action="store_true", help="write digest.md + picks.json; no send, no state update")
     mode.add_argument("--send", action="store_true", help="send through Buttondown, then save the state")
     p.add_argument("--out", type=Path, default=Path("work/digest"), help="output directory (default work/digest)")
-    p.add_argument("--max-usd", type=float, default=0.35, help="spend cap for this run's model calls (default 0.35)")
+    # 2026-12-01: was 0.35. Largest real spend Oct 25-Dec 1 2026 (122 runs' logs): $0.1717 (run 42176856721,
+    # Nov 6, 30 candidates); the largest worst-case tally before the ranking call was about $0.19 (run 44253811791,
+    # Nov 18: screen $0.0078 + rank worst case $0.1817). $1.00 is over 5x the real spend and the worst case, and
+    # leaves room for a long screen after a collection outage (about $0.0075 per 40 candidates). Hitting it fails
+    # the run and sends nothing (model.CapError).
+    p.add_argument("--max-usd", type=float, default=1.0,
+                   help="spend cap for this run's model calls (default 1.00); hitting it fails the run, nothing sent")
     p.add_argument("--revision", default=None, help="dataset commit to read (default: the latest)")
     p.add_argument("--shortlist", type=int, default=20,
                    help="candidates sent to the ranking call; more than this are screened first (default 20)")
@@ -291,8 +297,9 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         gists, gists_dropped, {c.notice_id: c for c in cands},
         lambda long: model.shorten_gists(long, budget, call_fn, max_words=verify.GIST_SHORTEN_TO))
     report["gists_dropped"] = gists_dropped
-    # the subject (2026-11-29): one Haiku call for the top kept pick, checked like a headline; any failure (cap,
-    # model error, every option too long or failing a check) falls back to the headline shortened at a word
+    # the subject (2026-11-29): one Haiku call for the top kept pick, checked like a headline; a model error or
+    # every option too long or failing a check falls back to the headline shortened at a word. The spend cap is
+    # not caught (2026-12-01): model.CapError fails the run and nothing is sent.
     written = None
     if picks:
         top = picks[0]
@@ -302,7 +309,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
             written, turned_down = verify.choose_subject(options, top, by_id[top["notice_id"]],
                                                          render.subject_room())
             report["subject_model"] = {"options": options, "chosen": written, "turned_down": turned_down}
-        except (model.CapError, llm.ModelError) as exc:
+        except llm.ModelError as exc:
             report["subject_model"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
     subject = render.subject(picks, as_of, written)
     body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists, date_et=today_et)

@@ -971,8 +971,11 @@ def test_digest_workflow_opens_an_issue_when_an_automatic_or_real_send_run_fails
         assert part in cond
     run = n["steps"][0]["run"]
     assert "gh issue list" in run and "gh issue comment" in run and "gh issue create" in run
-    # no other job's permissions were narrowed by adding it
-    assert "permissions" not in wf and all("permissions" not in j for k, j in wf["jobs"].items() if k != "notify")
+    # no other job's permissions were narrowed by adding it; the digest job's own (2026-12-01) are only what it
+    # needs: checkout, and reading the collection and extraction runs (digest/upstream.py)
+    assert "permissions" not in wf and all("permissions" not in j for k, j in wf["jobs"].items()
+                                           if k not in ("notify", "digest"))
+    assert wf["jobs"]["digest"]["permissions"] == {"contents": "read", "actions": "read"}
 
 
 def _too_long_call(shorter):

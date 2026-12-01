@@ -234,12 +234,14 @@ def test_cli_batch(tmp_path, monkeypatch):
     one = extract.estimate_batch_cost(data.build_documents(*tables())[NID])
     out = tmp_path / "out"
     args = ["extract", "--batch", "--out", str(out), "--data-dir", str(dd), "--max-usd", str(one * 3.5)]
-    assert cli.main(args) == 1                       # 3 of 5 fit under the cap; one of them failed
+    # 3 of 5 fit under the cap: 2 left unsent is hitting the cap, so the run exits 3 (the workflow fails before
+    # publishing; 2026-12-01), though what came back is still kept for the next run
+    assert cli.main(args) == cli.SPEND_CAP_EXIT
     assert len(sent) == 1 and len(sent[0]) == 3
     recs = [json.loads(ln) for ln in (out / "extractions.jsonl").read_text().splitlines()]
     assert len(recs) == 2 and all(r["dataset_revision"] == "abc" for r in recs)
     assert (out / "failures.jsonl").read_text().count("expired") == 1
-    assert cli.main(args) == 1                       # next run: the failed one and the two not sent
+    assert cli.main(args) == 1                       # next run: the failed one and the two not sent all fit
     assert len(sent[1]) == 3 and ids[0] in sent[1]
     assert not set(sent[1]) & {r["notice_id"] for r in recs}
 

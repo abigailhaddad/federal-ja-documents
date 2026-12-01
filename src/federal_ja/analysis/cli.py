@@ -263,7 +263,24 @@ def cmd_tag(a) -> int:
 
     with ThreadPoolExecutor(max_workers=max(1, a.workers)) as ex:
         list(ex.map(review_one, todo))
-    print(json.dumps({"spent_usd": round(spent, 4), "failed": failed}), file=sys.stderr)
+    print(json.dumps({"spent_usd": round(spent, 4), "failed": failed, "cap_hit": stop.is_set()}), file=sys.stderr)
+    return _exit_code(failed, stop.is_set(), spent, a.max_usd)
+
+
+# Exit codes (2026-12-01): 1 = some notices' model calls failed (retried next run; the workflow keeps going),
+# 2 = a batch could not be created at all, 3 = the spend cap was hit. Hitting the cap is a running tally reaching
+# --max-usd, or (batch mode, and the second call in both modes) notices left unsent because their estimated cost
+# did not fit. The daily workflow stops on anything over 1, before the table is published, and the digest refuses
+# to send after a failed extraction run (digest/upstream.py). --max-usd 0 (send nothing, rebuild the table) is
+# not a cap hit.
+SPEND_CAP_EXIT = 3
+
+
+def _exit_code(failed: int, cap_hit: bool, usd: float, max_usd: float) -> int:
+    if cap_hit:
+        print(f"SPEND CAP: ${usd:.4f} against the ${max_usd:.2f} cap; work was left undone. Rerun with a higher "
+              "--max-usd.", file=sys.stderr)
+        return SPEND_CAP_EXIT
     return 1 if failed else 0
 
 
@@ -416,8 +433,8 @@ def cmd_extract(a) -> int:
         list(ex.map(one, todo))
     n = write_extract_csv(a.out, meta, a.model)
     print(json.dumps({"spent_usd": round(spent, 4), "extracted": n_done, "failed": failed,
-                      "csv_rows": n}), file=sys.stderr)
-    return 1 if failed else 0
+                      "csv_rows": n, "cap_hit": stop.is_set()}), file=sys.stderr)
+    return _exit_code(failed, stop.is_set(), spent, a.max_usd)
 
 
 REASON_REFUSED = "model_refused"
@@ -477,9 +494,10 @@ def _extract_batch(a, todo, rev, ext_p, fail_p, meta, skipped_p) -> int:
             n_done += 1
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     n = write_extract_csv(a.out, meta, a.model)
+    not_sent = len(todo) - len(picked)
     print(json.dumps({"spent_usd": round(spent, 4), "estimated_usd": round(est, 4), "extracted": n_done,
-                      "failed": failed, "not_sent": len(todo) - len(picked), "csv_rows": n}), file=sys.stderr)
-    return 1 if failed else 0
+                      "failed": failed, "not_sent": not_sent, "csv_rows": n}), file=sys.stderr)
+    return _exit_code(failed, not_sent > 0 and a.max_usd > 0, est, a.max_usd)
 
 
 def cmd_extract_table(a) -> int:
@@ -651,9 +669,10 @@ def cmd_extras(a) -> int:
         with ThreadPoolExecutor(max_workers=max(1, a.workers)) as ex:
             list(ex.map(one, picked))
     n = write_extras_csv(a.out, meta)
+    not_sent = len(todo) - len(picked)
     print(json.dumps({"spent_usd": round(spent, 4), "estimated_usd": round(est, 4), "done": n_done,
-                      "failed": failed, "not_sent": len(todo) - len(picked), "csv_rows": n}), file=sys.stderr)
-    return 1 if failed else 0
+                      "failed": failed, "not_sent": not_sent, "csv_rows": n}), file=sys.stderr)
+    return _exit_code(failed, not_sent > 0 and a.max_usd > 0, est, a.max_usd)
 
 
 def main(argv=None) -> int:

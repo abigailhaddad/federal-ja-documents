@@ -6,6 +6,8 @@ import inspect
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from federal_ja.analysis import llm
 from federal_ja.digest import model, render, run as digest_run, verify
 from federal_ja.digest.text import T as TEXT
@@ -143,7 +145,9 @@ def test_run_falls_back_when_the_subject_call_fails(tmp_path):
     assert rep["subject_model"]["error"].startswith("ModelError")
 
 
-def test_run_falls_back_when_the_cap_stops_the_subject_call(tmp_path):
-    first, rep = _run(tmp_path, model.CapError("subject: worst case would pass the cap"))
-    assert first == f"# {TEXT['subject_prefix']}: {HEADLINE}"
-    assert rep["subject_model"]["error"].startswith("CapError")
+def test_the_spend_cap_stopping_the_subject_call_fails_the_run(tmp_path):
+    # 2026-12-01 (was: fall back to the headline): hitting the spend cap is never worked around; the run fails
+    with pytest.raises(model.CapError):
+        _run(tmp_path, model.CapError("subject: worst case would pass the cap"))
+    rep = json.loads((tmp_path / "out" / "picks.json").read_text())
+    assert rep["error"].startswith("CapError") and "subject_model" not in rep
