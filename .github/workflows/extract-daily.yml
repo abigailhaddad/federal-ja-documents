@@ -1,17 +1,14 @@
 name: Daily experimental field extraction
 
 # Runs after each successful daily collection run and extracts fields only
-# for notices that have no row at the current prompt version
-# (extract_version in prompts.yaml), under a spend cap, then publishes the
-# updated analysis/extractions.parquet.
+# for notices that have no row yet, under a spend cap, then publishes the
+# updated analysis/extractions.parquet. A prompt change (extract_version in
+# prompts.yaml) applies to new notices only; nothing already extracted is
+# redone (2026-12-01). Each row says its extract_version.
 #
 # Spend cap (2026-12-01): hitting it (notices left unsent because their
 # estimated cost did not fit) exits 3, which fails the run before the table is
-# published, and the digest then refuses to send (digest/upstream.py). After a
-# prompt-version bump every row needs re-extracting (about $50 at batch
-# estimates for 12,500 notices), far over the daily cap: run this workflow by
-# hand with a larger max_usd first, as on 2026-10-21 ($14 runs) and
-# 2026-10-26 ($10), or the daily runs fail until that backlog is done.
+# published, and the digest then refuses to send (digest/upstream.py).
 #
 # The automatic run is OFF until the repository variable
 # EXTRACT_DAILY_ENABLED is set to "true" (Settings -> Secrets and variables

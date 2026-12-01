@@ -54,17 +54,19 @@ def test_shrink_guard():
         table.check_not_shrinking(9, 10)
 
 
-def test_incremental_cli_extracts_only_notices_without_a_current_row(tmp_path, monkeypatch):
-    """Seeded with a current-version row for the fixture notice and an
-    old-version row for a second notice: only the second is extracted."""
-    nid2 = "d" * 32
+def test_incremental_cli_never_redoes_a_notice_for_a_new_prompt_version(tmp_path, monkeypatch):
+    """Abigail, 2026-12-01: changing the prompt must not reprocess everything. Seeded with a current-version row
+    for the fixture notice and an old-version row for a second notice, and a third notice with no row: only the
+    third is extracted, and the old row keeps its version in the table."""
+    nid2, nid3 = "d" * 32, "e" * 32
     n, a, p = tables()
-    n2 = pd.concat([n, n.assign(notice_id=nid2, posted_date="2026-01-01 10:00:00")])
-    a2 = pd.concat([a, a.assign(notice_id=nid2)])
-    p2 = pd.concat([p, p.assign(notice_id=nid2)])
+    n2 = pd.concat([n, n.assign(notice_id=nid2, posted_date="2026-01-01 10:00:00"),
+                    n.assign(notice_id=nid3, posted_date="2026-01-02 10:00:00")])
+    a2 = pd.concat([a, a.assign(notice_id=nid2), a.assign(notice_id=nid3)])
+    p2 = pd.concat([p, p.assign(notice_id=nid2), p.assign(notice_id=nid3)])
     docs = data.build_documents(n2, a2, p2)
     current = _record(docs[NID])
-    old = {**_record(docs[nid2]), "extract_version": "2026-10-17.extract2"}
+    old = {**_record(docs[nid2]), "extract_version": "2026-10-17.extract2", "model": "an-older-model"}
     monkeypatch.setattr(data, "download_tables", lambda *a, **k: {"sha": "rev2"})
     monkeypatch.setattr(data, "load_tables", lambda *a, **k: (n2, a2, p2))
     monkeypatch.setattr(table, "_download_published", lambda revision=None, path=table.TABLE_PATH:
@@ -75,10 +77,12 @@ def test_incremental_cli_extracts_only_notices_without_a_current_row(tmp_path, m
     assert cli.main(["extract", "--seed-from-hf", "--out", str(out), "--max-usd", "1"]) == 0
     assert len(call.calls) == 1
     recs = [json.loads(l) for l in (out / "extractions.jsonl").read_text().splitlines()]
-    assert [r["notice_id"] for r in recs] == [NID, nid2, nid2] and recs[-1]["dataset_revision"] == "rev2"
+    assert [r["notice_id"] for r in recs] == [NID, nid2, nid3] and recs[-1]["dataset_revision"] == "rev2"
     assert cli.main(["extract-table", "--out", str(out), "--table", str(tmp_path / "t.parquet")]) == 0
     df = pd.read_parquet(tmp_path / "t.parquet")
-    assert len(df) == 2 and set(df.extract_version) == {extract.EXTRACT_VERSION}
+    assert len(df) == 3
+    assert dict(zip(df.notice_id, df.extract_version)) == {NID: extract.EXTRACT_VERSION, nid3: extract.EXTRACT_VERSION,
+                                                           nid2: "2026-10-17.extract2"}
 
 
 def _second_call(nid, **fields):

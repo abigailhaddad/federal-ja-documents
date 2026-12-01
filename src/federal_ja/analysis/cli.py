@@ -292,11 +292,10 @@ def _latest_by_notice(rows: list[dict]) -> dict[str, dict]:
 
 
 def write_extract_csv(out: Path, docs_meta: dict[str, dict], model: str) -> int:
-    """extractions.csv: one row per notice (the latest record for this model
-    and extraction version)."""
+    """extractions.csv: one row per notice (its latest record, whatever the
+    model or extraction version; each row says its extract_version)."""
     import pandas as pd
-    recs = [r for r in _latest_by_notice(_load_jsonl(out / "extractions.jsonl")).values()
-            if r["model"] == model and r["extract_version"] == extract.EXTRACT_VERSION]
+    recs = list(_latest_by_notice(_load_jsonl(out / "extractions.jsonl")).values())
     rows = [extract.flat_row(r, docs_meta.get(r["notice_id"], {})) for r in recs]
     df = pd.DataFrame(rows)
     if not df.empty:
@@ -352,20 +351,18 @@ def cmd_extract(a) -> int:
         n = write_extract_csv(a.out, meta, a.model)
         print(json.dumps({"csv_rows": n}), file=sys.stderr)
         return 0
+    # A notice with a record is done, whatever model, prompt version, effort or truncation rule made it
+    # (Abigail, 2026-12-01: changing the prompt must not reprocess every notice; a new prompt applies to
+    # notices extracted from then on, and each row says its extract_version). Only a notice whose own
+    # document changed is redone.
     done = {r["notice_id"] for r in _load_jsonl(ext_p)
-            if r["model"] == a.model and r["extract_version"] == extract.EXTRACT_VERSION
-            and r.get("effort") == a.effort
-            # a cut document is redone when the cutting rule changes
-            and (not r.get("truncated") or r.get("truncation_version") == extract.TRUNCATION_VERSION)
-            # and a document whose text changed since (2026-10-26: XFA forms
+            # a document whose text changed since (2026-10-26: XFA forms
             # first stored as a "Please wait..." placeholder, now read)
-            and (r["notice_id"] not in docs or r.get("chars_total") in (None, len(docs[r["notice_id"]].model_text())))}
+            if (r["notice_id"] not in docs or r.get("chars_total") in (None, len(docs[r["notice_id"]].model_text())))}
     skip_recs = _load_jsonl(skipped_p)
     skipped_ids = {r["notice_id"] for r in skip_recs}
-    # a notice the model refused is not sent again until the model or the
-    # prompt version changes (2026-10-26: two notices were refused every run)
-    refused = {r["notice_id"] for r in skip_recs if r.get("reason") == REASON_REFUSED
-               and r.get("model") == a.model and r.get("extract_version") == extract.EXTRACT_VERSION}
+    # a notice the model refused is not sent again (2026-10-26: two notices were refused every run)
+    refused = {r["notice_id"] for r in skip_recs if r.get("reason") == REASON_REFUSED}
     todo, skipped = [], {}
     for nid in notices.notice_id.tolist():
         doc = docs[nid]
@@ -567,8 +564,8 @@ def cmd_extras(a) -> int:
     """The second call (extras.py). Scope and order as cmd_extract: notices
     with a downloaded document, newest first, without the Special Notices that
     don't look like a J&A. A notice is done when extras.jsonl has a record for
-    it with the same model, EXTRAS_VERSION and effort and the same document
-    length. Nothing here reads or writes the extraction records."""
+    it (any model, EXTRAS_VERSION or effort: a version change applies going
+    forward, nothing is redone) and the same document length. Nothing here reads or writes the extraction records."""
     print(EXTRAS_BANNER, file=sys.stderr)
     if a.model not in llm.PRICES_PER_M:
         raise SystemExit(f"{a.model}: no price on file, so the spend cap can't work")
@@ -598,9 +595,7 @@ def cmd_extras(a) -> int:
         print(json.dumps({"csv_rows": write_extras_csv(a.out, meta)}), file=sys.stderr)
         return 0
     done = {r["notice_id"] for r in _load_jsonl(ext_p)
-            if r["model"] == a.model and r["extras_version"] == extras.EXTRAS_VERSION
-            and r.get("effort") == a.effort
-            and (r["notice_id"] not in docs or r.get("chars_total") == len(docs[r["notice_id"]].model_text()))}
+            if (r["notice_id"] not in docs or r.get("chars_total") == len(docs[r["notice_id"]].model_text()))}
     todo, no_text = [], 0
     for nid in notices.notice_id.tolist():
         if nid not in docs:

@@ -388,15 +388,14 @@ stated types found). The model's answers for them are still in `record_json`, un
 **How the tables are updated.**
 
 * **Extractions** (`analysis/extractions.parquet`) are refreshed after each
-  successful daily collection run: notices with no row at the current prompt
-  version are extracted, newest posted first, until that run's spend cap,
-  and the table is republished. Each row says its `extract_version` and the
-  dataset commit it was read from (`dataset_revision`). When the prompt
-  changes, older rows are re-extracted the same way, a cap's worth per run.
-  The current prompt is `@@EXTRACT_VERSION@@`. Until a new prompt's
-  backfill catches up, rows from the older prompt, which lack the fields
-  added since, sit next to rows from the current one. Filter on
-  `extract_version` to use one version.
+  successful daily collection run: notices with no row yet are extracted,
+  newest posted first, and the table is republished. Each row says its
+  `extract_version` and the dataset commit it was read from
+  (`dataset_revision`). When the prompt changes, older rows are not
+  re-extracted: the new prompt applies to notices extracted from then on.
+  The current prompt is `@@EXTRACT_VERSION@@`. Rows from older prompts,
+  which lack the fields added since, sit next to rows from the current one.
+  Filter on `extract_version` to use one version.
   The second call runs in the same job, after the extraction, for notices
   that have a row but no second-call record, under its own spend cap.
 * **Themes** (`analysis/theme_tags.parquet`, `analysis/theme_status.parquet`)

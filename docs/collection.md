@@ -380,13 +380,14 @@ The model name and every prompt are in [prompts.yaml](https://github.com/abigail
 **How the tables are updated.**
 
 * **Extractions** (`analysis/extractions.parquet`) are refreshed after each
-  successful daily collection run: notices with no row at the current prompt
-  version are extracted, newest posted first, and the table is republished.
+  successful daily collection run: notices with no row yet are extracted,
+  newest posted first, and the table is republished.
   If they do not all fit under that run's spend cap the run fails (exit 3)
   before publishing. Each row says its `extract_version` and the
   dataset commit it was read from (`dataset_revision`). When the prompt
-  changes, every row needs re-extracting: run the workflow by hand with a
-  larger cap first.
+  changes, nothing is re-extracted (2026-12-01): the new prompt applies to
+  notices extracted from then on, and older rows keep their version. Only a
+  notice whose document text changed is extracted again.
   The current prompt is `2026-10-21.extract6`; until its backfill finishes
   (expected within a few days of 2026-10-21), rows from the older
   `2026-10-17.extract2` prompt, which have none of the newer fields, sit
