@@ -42,7 +42,15 @@ from . import config
 log = logging.getLogger(__name__)
 
 HF_DATASET = config.USASPENDING_HF_DATASET
-SERVE_URL = "hf://datasets/" + HF_DATASET + "/serve/contracts/{fy}.parquet"
+# The same serve/ files are copied to Cloudflare R2 after every rebuild of the
+# dataset. Reading them there avoids Hugging Face's account-wide resolver rate
+# limit (one year's column-pruned read is ~1,000 range requests). Override with
+# JA_USASPENDING_SERVE_BASE (e.g. "hf://datasets/<dataset>/serve/contracts" to
+# read Hugging Face directly; the staleness check is then skipped).
+DEFAULT_SERVE_BASE = "https://usaspending-data.abigailhaddad.com/bulk-awards/serve/contracts"
+SERVE_BASE = os.environ.get("JA_USASPENDING_SERVE_BASE", DEFAULT_SERVE_BASE).rstrip("/")
+HF_SERVE_DIR = "serve/contracts"
+USER_AGENT = "federal-ja-documents/1.0"  # Cloudflare answers urllib's default agent with 403
 FIRST_FY = 2007  # first fiscal year in the source archive
 
 # Notice cgac -> USAspending toptier awarding_agency_code. SAM gives the
@@ -169,8 +177,8 @@ def _connect(temp_dir: str | None):
         os.makedirs(temp_dir, exist_ok=True)
         con.execute(f"SET temp_directory='{temp_dir}'")
     con.execute("SET max_temp_directory_size='2GB'")
-    # One year's query makes ~1,000 range requests (row groups x columns), and
-    # Hugging Face answers bursts with HTTP 429. Back off: 5 s doubling, 8 tries.
+    # One year's query makes ~1,000 range requests (row groups x columns); a
+    # Hugging Face source answers bursts with HTTP 429. Back off: 5 s doubling, 8 tries.
     con.execute("SET http_retries=8; SET http_retry_wait_ms=5000; SET http_retry_backoff=2; "
                 "SET http_timeout=120")
     if os.environ.get("HF_TOKEN"):
@@ -182,6 +190,68 @@ def fiscal_years(today: dt.date | None = None) -> list[int]:
     today = today or dt.date.today()
     last = today.year + 1 if today.month >= 10 else today.year
     return list(range(FIRST_FY, last + 1))
+
+
+def serve_url(fy: int, base: str | None = None) -> str:
+    return f"{base or SERVE_BASE}/{fy}.parquet"
+
+
+class ServeStaleError(RuntimeError):
+    """The R2 copy of a year file is not the Hugging Face file."""
+
+
+def r2_sizes(years: list[int], base: str | None = None) -> dict[int, int | None]:
+    """Content-Length of each year's file by one HEAD request each (None: not there)."""
+    import urllib.error
+    import urllib.request
+
+    out = {}
+    for fy in years:
+        req = urllib.request.Request(serve_url(fy, base), method="HEAD",
+                                     headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                out[fy] = int(r.headers["Content-Length"])
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            out[fy] = None
+    return out
+
+
+def hf_sizes(years: list[int], dataset: str | None = None) -> dict[int, int | None]:
+    """File size of each year on Hugging Face, from ONE get_paths_info API call
+    (an API request, not resolver requests). None: the year is not there."""
+    from huggingface_hub import HfApi
+
+    paths = {fy: f"{HF_SERVE_DIR}/{fy}.parquet" for fy in years}
+    found = {i.path: i.size for i in HfApi().get_paths_info(
+        dataset or HF_DATASET, list(paths.values()), repo_type="dataset")}
+    return {fy: found.get(p) for fy, p in paths.items()}
+
+
+def check_serve(years: list[int], r2: dict | None = None, hf: dict | None = None,
+                base: str | None = None) -> dict:
+    """Refuse to read an R2 copy that is not the Hugging Face file: compare each
+    year's byte size on both. Raises ServeStaleError naming every year that
+    differs or is missing on either side (no fallback to Hugging Face).
+    Returns what was compared, for the run's output."""
+    base = base or SERVE_BASE
+    r2 = r2_sizes(years, base) if r2 is None else r2
+    hf = hf_sizes(years) if hf is None else hf
+    rows = [{"fiscal_year": fy, "r2_bytes": r2.get(fy), "hf_bytes": hf.get(fy)} for fy in years]
+    bad = [r for r in rows if r["r2_bytes"] is None or r["hf_bytes"] is None
+           or r["r2_bytes"] != r["hf_bytes"]]
+    if bad:
+        detail = "; ".join(f"FY{r['fiscal_year']}: R2 {r['r2_bytes']} vs Hugging Face {r['hf_bytes']}"
+                           for r in bad)
+        raise ServeStaleError(
+            f"USAspending serve files at {base} do not match Hugging Face "
+            f"({len(bad)} of {len(years)} years differ or are missing): {detail}. "
+            "The R2 copy is refreshed by the usaspending rebuild's sync_r2 step; "
+            "re-run it, or set JA_USASPENDING_SERVE_BASE to read Hugging Face directly.")
+    return {"base": base, "years_compared": len(rows), "all_sizes_match": True,
+            "bytes_total": sum(r["r2_bytes"] for r in rows), "files": rows}
 
 
 def _scan_year(con, url: str) -> None:
@@ -212,7 +282,7 @@ def fetch(keys: set[str], years: list[int], temp_dir: str | None = None, con=Non
     con.executemany("INSERT INTO keys VALUES (?)", [(k,) for k in sorted(keys)])
     tx, orders, info = [], [], []
     for fy in years:
-        url = SERVE_URL.format(fy=fy)
+        url = serve_url(fy)
         t0 = dt.datetime.now()
         for attempt in range(4):
             try:
@@ -391,6 +461,11 @@ def join(notices: list[dict], years: list[int] | None = None, temp_dir: str | No
             if m:
                 keys.add(m.group(1))
     years = years or fiscal_years()
+    serve_check = None
+    if SERVE_BASE.startswith(("http://", "https://")):
+        serve_check = check_serve(years)  # raises before any data is read
+        log.info("USAspending serve files: %d years, sizes at %s match Hugging Face",
+                 len(years), SERVE_BASE)
     txdf, odf, info = fetch(keys, years, temp_dir=temp_dir, con=con)
     dates = [i["max_last_modified_date"] for i in info if i["max_last_modified_date"]]
     as_of = max(dates) if dates else None
@@ -400,5 +475,6 @@ def join(notices: list[dict], years: list[int] | None = None, temp_dir: str | No
     summary = {"as_of": as_of, "fiscal_years": info, "notices": len(cols), "matched": matched,
                "match_rate": round(matched / len(cols), 4) if cols else None,
                "by_method": dict(methods), "keys_searched": len(keys),
-               "transactions_read": int(len(txdf))}
+               "transactions_read": int(len(txdf)),
+               "serve_source": SERVE_BASE, "serve_check": serve_check}
     return cols, summary

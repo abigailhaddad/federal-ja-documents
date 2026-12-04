@@ -560,10 +560,15 @@ USASPENDING_TEMPLATE = """## Vendor and amount from USAspending (`usaspending_*`
 
 SAM's J&A notices rarely say who got the contract or for how much. Each
 notice's `award_number` is looked up in USAspending's prime-contract
-transactions, read from the public Hugging Face dataset
+transactions, from the public Hugging Face dataset
 [`{hf_dataset}`](https://huggingface.co/datasets/{hf_dataset}) (a Parquet
 mirror of USAspending's Award Data Archive; only its `serve/contracts/<FY>.parquet`
-files, FY{fy_first}-FY{fy_last}, which hold each transaction once).
+files, FY{fy_first}-FY{fy_last}, which hold each transaction once). The files
+are read from a Cloudflare R2 copy of those same files, not from Hugging Face
+itself. Before reading, the join compares each year's file size on R2 with the
+Hugging Face file and stops if any year differs or is missing, so it never
+reads a stale copy. The sizes compared are recorded in
+`data/collection_state.json` under `usaspending.serve_check`.
 
 **As of:** the USAspending data runs through **{as_of}** (latest
 `last_modified_date` in the files read; column `usaspending_as_of`). The join

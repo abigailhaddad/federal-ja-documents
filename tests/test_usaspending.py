@@ -175,3 +175,60 @@ def test_idv_orders_skip_child_idvs():
         {"k_parent": "P", "parent_award_agency_id": "4732", "contract_award_unique_key": "CONT_AWD_o1", "obligated": 5.0},
         {"k_parent": "P", "parent_award_agency_id": "4732", "contract_award_unique_key": "CONT_IDV_bpa", "obligated": 0.0}])
     assert usaspending.idv_orders(odf).n_orders.tolist() == [1]
+
+
+# --- serve files read from R2, guarded against a stale copy -------------------
+
+def test_serve_url_default_is_r2():
+    assert usaspending.serve_url(2026) == (
+        "https://usaspending-data.abigailhaddad.com/bulk-awards/serve/contracts/2026.parquet")
+    assert usaspending.serve_url(7, base="hf://datasets/x/y/serve/contracts") == \
+        "hf://datasets/x/y/serve/contracts/7.parquet"
+
+
+def test_serve_base_env_override(monkeypatch):
+    import importlib
+    monkeypatch.setenv("JA_USASPENDING_SERVE_BASE", "https://example.org/a/")
+    try:
+        mod = importlib.reload(usaspending)
+        assert mod.serve_url(2010) == "https://example.org/a/2010.parquet"
+    finally:
+        monkeypatch.delenv("JA_USASPENDING_SERVE_BASE")
+        importlib.reload(usaspending)
+    assert usaspending.SERVE_BASE == usaspending.DEFAULT_SERVE_BASE
+
+
+def test_check_serve_match_records_what_was_compared():
+    out = usaspending.check_serve([2007, 2008], r2={2007: 10, 2008: 20}, hf={2007: 10, 2008: 20})
+    assert out["all_sizes_match"] and out["years_compared"] == 2 and out["bytes_total"] == 30
+    assert out["files"][0] == {"fiscal_year": 2007, "r2_bytes": 10, "hf_bytes": 10}
+
+
+def test_check_serve_mismatch_names_the_years():
+    with pytest.raises(usaspending.ServeStaleError) as e:
+        usaspending.check_serve([2007, 2008, 2009], r2={2007: 10, 2008: 21, 2009: 5},
+                                hf={2007: 10, 2008: 20, 2009: 5})
+    assert "FY2008" in str(e.value) and "FY2007" not in str(e.value) and "1 of 3" in str(e.value)
+
+
+@pytest.mark.parametrize("r2,hf", [({2007: None}, {2007: 10}), ({2007: 10}, {2007: None}), ({}, {2007: 10})])
+def test_check_serve_missing_year_fails(r2, hf):
+    with pytest.raises(usaspending.ServeStaleError, match="FY2007"):
+        usaspending.check_serve([2007], r2=r2, hf=hf)
+
+
+def test_join_checks_before_reading(monkeypatch):
+    def stale(years):
+        raise usaspending.ServeStaleError("stale")
+    monkeypatch.setattr(usaspending, "check_serve", stale)
+    monkeypatch.setattr(usaspending, "fetch", lambda *a, **k: pytest.fail("read before the check"))
+    with pytest.raises(usaspending.ServeStaleError):
+        usaspending.join([], years=[2007])
+
+
+def test_join_records_serve_check(monkeypatch):
+    rec = {"base": "b", "years_compared": 1, "all_sizes_match": True, "bytes_total": 1, "files": []}
+    monkeypatch.setattr(usaspending, "check_serve", lambda years: rec)
+    monkeypatch.setattr(usaspending, "fetch", lambda *a, **k: (pd.DataFrame(), pd.DataFrame(), []))
+    _, summary = usaspending.join([], years=[2007])
+    assert summary["serve_check"] == rec and summary["serve_source"] == usaspending.SERVE_BASE
