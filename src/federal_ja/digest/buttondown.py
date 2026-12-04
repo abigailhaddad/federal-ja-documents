@@ -31,6 +31,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 import requests
+from topic_mail.checks import list_problems
 from topic_mail.core import TopicMailError
 from topic_mail.core import topic_tag_id as _topic_tag_id
 
@@ -107,6 +108,10 @@ def send_email(subject: str, body: str, *, metadata: dict, status: str = "about_
         raise SendError(f"unsupported status {status!r}")
     if body.lstrip().startswith("---"):
         raise SendError("body starts with '---' (Buttondown reads that as frontmatter)")
+    problems = list_problems(body)   # the check topic-mail's send() makes; this sender posts without it
+    if problems:
+        raise SendError("body has a list Buttondown would fold into the paragraph above it (add a blank line "
+                        "before the list):\n" + "\n".join(problems))
     filters = topic_filters()
     payload = {"subject": subject, "body": body, "status": "draft", "filters": filters,
                "metadata": {"kind": METADATA_KIND, **metadata}}
