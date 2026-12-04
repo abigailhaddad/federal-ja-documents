@@ -205,6 +205,19 @@ transaction once), read remotely with DuckDB (selected columns only, temp
 space capped at 2 GB). A full join reads FY2007 onward and takes about ten
 minutes.
 
+The files are read from the Cloudflare R2 copy of those same files
+(`https://usaspending-data.abigailhaddad.com/bulk-awards/serve/contracts/<FY>.parquet`,
+set by `JA_USASPENDING_SERVE_BASE`), because a full pass over Hugging Face costs
+about 21,000 resolver requests against an account-wide limit of 5,000 per
+5 minutes. The R2 copy is only as fresh as the last successful `sync_r2` step
+of the usaspending rebuild, so before reading, the join compares each needed
+year's byte size on R2 (one HEAD request) with the Hugging Face file (one
+`get_paths_info` API call for all years). If any year differs or is missing it
+fails, naming the years; there is no silent fallback to Hugging Face. What was
+compared is saved in `collection_state.json` under `usaspending.serve_check`.
+Setting `JA_USASPENDING_SERVE_BASE` to an `hf://datasets/.../serve/contracts`
+path reads Hugging Face directly and skips the check.
+
 Matching is on a normalised key (uppercase, letters and digits only):
 placeholders (`TBD`, `N/A`, ...) and fields listing several awards are not
 matched; a trailing modification number (`_P00003`) is dropped if the full
