@@ -15,8 +15,12 @@ Used by the daily incremental run (``.github/workflows/extract-daily.yml``):
    publish a table with fewer rows than the published one (a failed seed
    must never replace the table with a near-empty one). Rows left out on
    purpose go to ``analysis/extractions_excluded.parquet`` (EXCLUDED_PATH)
-   in the same commit, and the guard counts the two files together. Nothing
-   else in the dataset is touched.
+   in the same commit, and the guard counts the two files together.
+   ``analysis/extraction_failures.json`` (FAILURES_PATH, 2026-12-06) goes in
+   the same commit: the notices whose extraction or second call failed in
+   this run and still have no record, so the digest can hold a send that
+   would include one of them (digest/run.py). Nothing else in the dataset is
+   touched.
 """
 
 from __future__ import annotations
@@ -33,6 +37,11 @@ TABLE_PATH = "analysis/extractions.parquet"
 # says is not a J&A. Kept here, with the reason and the full record, so the
 # next run's seed counts them as done instead of paying to extract them again.
 EXCLUDED_PATH = "analysis/extractions_excluded.parquet"
+# Notices whose model call failed in the run that built the table and that still have no record from that
+# call (2026-12-06). Replaced by every publish, so it lists the current run's failures only. The digest reads it
+# at the same dataset commit as the table and holds a send when a notice it covers is listed (the owner's rule:
+# an extraction failure inside the email's window holds the send).
+FAILURES_PATH = "analysis/extraction_failures.json"
 REASON_SPECIAL_NOTICE = "special_notice_not_ja"
 REASON_MODEL_NO = "model_says_not_ja"
 _META = ("sam_link", "title", "agency", "sub_tier", "posted_date")
@@ -114,6 +123,33 @@ def notice_ids(out: Path) -> set[str]:
     """Every notice with a record (extracted or skipped) in out/."""
     out = Path(out)
     return {r["notice_id"] for r in _jsonl(out / "extractions.jsonl") + _jsonl(out / "skipped.jsonl")}
+
+
+def current_failures(out: Path) -> list[dict]:
+    """Failures recorded in out/failures.jsonl (first call) and out/extras_failures.jsonl (second call) for notices
+    that still have no record from that call: [{notice_id, stage, model, error, at}], latest failure per notice and
+    stage. A notice the model refused is not listed: the refusal is stored as a skip record (cli._record_refusal),
+    is never retried, and so would hold every send that covers it (the same call as for transcription declines;
+    see digest/candidates.py)."""
+    out = Path(out)
+    extracted = notice_ids(out)   # extracted or skipped (refused included)
+    second = set(latest_extras(out))
+    found: dict[tuple[str, str], dict] = {}
+    for stage, name, done in (("extract", "failures.jsonl", extracted), ("second_call", "extras_failures.jsonl", second)):
+        for r in _jsonl(out / name):
+            nid = r.get("notice_id")
+            if nid and nid not in done:
+                found[(nid, stage)] = {"notice_id": nid, "stage": stage, "model": r.get("model"),
+                                       "error": r.get("error"), "at": r.get("at")}
+    return sorted(found.values(), key=lambda f: (f["notice_id"], f["stage"]))
+
+
+def write_failures(out: Path, path: Path, dataset_revision: str | None) -> int:
+    """Write current_failures(out) as the JSON published at FAILURES_PATH. Returns the count."""
+    fails = current_failures(out)
+    Path(path).write_text(json.dumps({"dataset_revision": dataset_revision, "failures": fails}, indent=1,
+                                     ensure_ascii=False))
+    return len(fails)
 
 
 def model_says_not_ja(out: Path) -> set[str]:
@@ -212,8 +248,8 @@ def check_not_shrinking(new_rows: int, published_rows: int) -> None:
 
 
 def upload_table(path: Path, message: str, *, new_rows: int, excluded_path: Path | None = None,
-                 excluded_rows: int = 0) -> str:
-    """Commit the table, and the excluded table if given, to the dataset in
+                 excluded_rows: int = 0, failures_path: Path | None = None) -> str:
+    """Commit the table, and the excluded table and the failures file if given, to the dataset in
     one commit (needs HF_TOKEN). Returns the commit URL."""
     from huggingface_hub import CommitOperationAdd, HfApi
 
@@ -222,6 +258,8 @@ def upload_table(path: Path, message: str, *, new_rows: int, excluded_path: Path
     ops = [CommitOperationAdd(path_in_repo=TABLE_PATH, path_or_fileobj=str(path))]
     if excluded_path is not None:
         ops.append(CommitOperationAdd(path_in_repo=EXCLUDED_PATH, path_or_fileobj=str(excluded_path)))
+    if failures_path is not None:
+        ops.append(CommitOperationAdd(path_in_repo=FAILURES_PATH, path_or_fileobj=str(failures_path)))
     from ..hf_retry import with_retry
     info = with_retry(HfApi().create_commit, repo_id=HF_DATASET, repo_type="dataset", operations=ops,
                       commit_message=message)

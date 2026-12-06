@@ -330,7 +330,11 @@ class DatasetReader:
         try:
             df = self.con.sql(f"select * from '{self.base}analysis/extractions.parquet' "
                               f"where notice_id in ({_sql_list(ids)}) and status = 'extracted'").df()
-        except Exception as exc:   # no table at this commit: the digest works without it
+        except Exception as exc:
+            # no table at this commit: the digest works without it. Any other read error (2026-12-06) fails the
+            # run instead of building an email with every notice's extraction fields missing.
+            if "404" not in str(exc):
+                raise
             print(f"no extraction table read ({type(exc).__name__}: {str(exc)[:120]})")
             return {}
         out = {}
@@ -341,6 +345,43 @@ class DatasetReader:
                 e["checked_facts"] = facts
             out[r["notice_id"]] = e
         return out
+
+    def transcription_errors(self, ids: list[str]) -> list[dict]:
+        """Attachments of these notices whose scanned pages are still without text (2026-12-06):
+        [{notice_id, resource_id, error, untranscribed_pages}]. Either the last machine transcription failed
+        (data/attachments.parquet transcription_error; the collection retries it the next day) or pages that need a
+        transcription have none and there is no error: left untranscribed, e.g. by the transcription spend cap or a
+        collection run with --max-usd 0 (error reads "untranscribed"). A decline (refusal, content filtering:
+        collect/pipeline.PERMANENT_TX_ERRORS) is left out: it is never retried, so it would hold every send that
+        covers the notice; whether it should is the owner's call. On 2026-12-06 the published data had 24
+        attachments with untranscribed pages, all declines."""
+        from ..collect.pipeline import PERMANENT_TX_ERRORS
+        if not ids:
+            return []
+        lst = _sql_list(ids)
+        rows = self.con.sql(
+            f"""with p as (select notice_id, resource_id, count(*) as n from '{self.base}data/pages.parquet'
+                           where notice_id in ({lst}) and needs_transcription
+                             and coalesce(text_source, '') <> 'transcription' group by 1, 2)
+                select a.notice_id, a.resource_id, coalesce(a.transcription_error, '') as err, coalesce(p.n, 0)
+                from '{self.base}data/attachments.parquet' a left join p using (notice_id, resource_id)
+                where a.notice_id in ({lst}) and a.download_status = 'ok'
+                  and (coalesce(a.transcription_error, '') <> '' or p.n > 0)
+                order by 1, 2""").fetchall()
+        return [{"notice_id": n, "resource_id": r, "error": e or "untranscribed", "untranscribed_pages": k}
+                for n, r, e, k in rows if not any(m in e for m in PERMANENT_TX_ERRORS)]
+
+    def extraction_failures(self) -> list[dict] | None:
+        """analysis/extraction_failures.json at this commit (analysis/table.py FAILURES_PATH, 2026-12-06): the
+        notices whose extraction or second call failed in the run that published the table, [{notice_id, stage,
+        error, ...}]. None if the commit has no such file (published before 2026-12-06). Any other read error
+        raises: the run fails and nothing is sent, rather than sending without knowing."""
+        import requests
+        r = requests.get(self.base + "analysis/extraction_failures.json", timeout=60)
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return list(r.json().get("failures") or [])
 
 
 def build_candidates(rows: list[dict], docs: dict, links: dict, extractions: dict) -> list[Candidate]:

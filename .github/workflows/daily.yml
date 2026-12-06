@@ -52,6 +52,9 @@ jobs:
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+      # Long extraction: the shared retry budget defaults to 600 s per process, so one 10-minute overload would make
+      # every later call fail fast. An hour of waiting fits well inside this job's timeout.
+      TOPIC_MAIL_RETRY_BUDGET_S: "3600"
       ALLOW_SHRINK: ${{ inputs.allow_shrink == true && '1' || '' }}
       ALLOW_SMALL_CSV: ${{ inputs.allow_small_csv == true && '1' || '' }}
       PYTHONUNBUFFERED: "1"

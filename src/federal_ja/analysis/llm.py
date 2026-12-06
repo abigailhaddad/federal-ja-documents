@@ -154,11 +154,13 @@ def _anthropic_client(timeout):
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         raise ModelError("ANTHROPIC_API_KEY not set")
-    import anthropic
+    from topic_mail import anthropic_client
 
+    # topic_mail's client retries 429/5xx/529/408/409 and connection errors itself (waits of 2, 10, 30, 60, 120 s,
+    # sharing one TOPIC_MAIL_RETRY_BUDGET_S budget per process); there is no retry loop around it here.
     ws = os.environ.get("ANTHROPIC_WORKSPACE_ID")
-    return anthropic.Anthropic(api_key=key, timeout=timeout, max_retries=0,
-                               default_headers={"anthropic-workspace-id": ws} if ws else None)
+    return anthropic_client(api_key=key, timeout=timeout,
+                            default_headers={"anthropic-workspace-id": ws} if ws else None)
 
 
 def anthropic_params(prompt, *, schema, tool_name, model, max_tokens=8192, effort=None) -> dict:
@@ -195,22 +197,14 @@ def _call_anthropic(prompt, *, schema, tool_name, model, timeout, max_attempts, 
 
     params = anthropic_params(prompt, schema=schema, tool_name=tool_name, model=model,
                               max_tokens=max_tokens, effort=effort)
-    last = ""
-    for attempt in range(max_attempts):
-        try:
-            resp = client.messages.create(**params)
-        except (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError) as exc:
-            last = str(exc)[:200]
-            time.sleep(10 * (attempt + 1))
-            continue
-        except anthropic.APIStatusError as exc:
-            if exc.status_code == 529:      # overloaded
-                last = str(exc)[:200]
-                time.sleep(10 * (attempt + 1))
-                continue
-            raise ModelError(f"Anthropic call failed ({exc.status_code}): {str(exc)[:200]}") from exc
-        return anthropic_result(resp, tool_name=tool_name, model=model)
-    raise ModelError(f"Anthropic call failed after {max_attempts} attempts: {last}")
+    # max_attempts is unused for Anthropic: the client's own retries (see _anthropic_client) replace the old loop
+    try:
+        resp = client.messages.create(**params)
+    except anthropic.APIStatusError as exc:
+        raise ModelError(f"Anthropic call failed ({exc.status_code}) after retries: {str(exc)[:200]}") from exc
+    except anthropic.APIConnectionError as exc:
+        raise ModelError(f"Anthropic call failed after retries: {str(exc)[:200]}") from exc
+    return anthropic_result(resp, tool_name=tool_name, model=model)
 
 
 def batch_call(prompts: dict[str, Prompt], *, schema: dict, tool_name: str, model: str = DEFAULT_MODEL,

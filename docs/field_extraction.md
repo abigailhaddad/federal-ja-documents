@@ -64,7 +64,13 @@ factual value against the document text before keeping it.
   column is numeric, so a spreadsheet can't mangle one. Columns ending in `_model_written` are the model's own words,
   not quotes.
 - `failures.jsonl`: notices whose model call failed (retried on the next
-  run). `skipped.jsonl`: notices in scope with no usable text.
+  run), and since 2026-12-06 notices a batch run's spend cap left unsent
+  (error `capped: ...`). `skipped.jsonl`: notices in scope with no usable text.
+  `extract-table` writes the ones that still have no record (from this file
+  and the second call's `extras_failures.jsonl`; refusals left out) to
+  `extraction_failures.json` and publishes it as
+  `analysis/extraction_failures.json` with the table. The digest holds its
+  send when a notice it covers is listed there (docs/digest.md, "Held sends").
 
 ## Model choice
 

@@ -441,7 +441,7 @@ requires-dist = [
     { name = "python-docx", specifier = ">=1.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "requests", specifier = ">=2.32" },
-    { name = "topic-mail", git = "https://github.com/abigailhaddad/topic-mail?rev=368f74f" },
+    { name = "topic-mail", git = "https://github.com/abigailhaddad/topic-mail?rev=8d24c394a3452ce4b65a9f5e5da492d1d0c4ae3e" },
 ]
 
 [package.metadata.requires-dev]
@@ -1277,8 +1277,8 @@ wheels = [
 
 [[package]]
 name = "topic-mail"
-version = "0.3.1"
-source = { git = "https://github.com/abigailhaddad/topic-mail?rev=368f74f#368f74fb37ae2ca07fbb350b0a20e444f02659fb" }
+version = "0.6.0"
+source = { git = "https://github.com/abigailhaddad/topic-mail?rev=8d24c394a3452ce4b65a9f5e5da492d1d0c4ae3e#8d24c394a3452ce4b65a9f5e5da492d1d0c4ae3e" }
 dependencies = [
     { name = "pyyaml" },
     { name = "requests" },

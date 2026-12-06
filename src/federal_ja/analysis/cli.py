@@ -490,6 +490,10 @@ def _extract_batch(a, todo, rev, ext_p, fail_p, meta, skipped_p) -> int:
             spent += rec["usage"]["cost_usd"] or 0
             n_done += 1
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    # notices the cap left unsent (2026-12-06), --max-usd 0 included: recorded as failures, so a digest that
+    # covers one holds its send (analysis/extraction_failures.json). A real cap hit also fails the run (exit 3).
+    for doc in todo[len(picked):]:
+        fail(doc.notice_id, f"capped: not sent under --max-usd {a.max_usd}")
     n = write_extract_csv(a.out, meta, a.model)
     not_sent = len(todo) - len(picked)
     print(json.dumps({"spent_usd": round(spent, 4), "estimated_usd": round(est, 4), "extracted": n_done,
@@ -522,17 +526,20 @@ def cmd_extract_table(a) -> int:
     a.table.parent.mkdir(parents=True, exist_ok=True)
     df.to_parquet(a.table, index=False)
     ex.to_parquet(excluded_path, index=False)
+    # this run's failed notices (2026-12-06): published with the table so the digest holds a send that covers one
+    failures_path = a.table.with_name(a.table.stem.replace("extractions", "extraction") + "_failures.json")
+    n_failed = table.write_failures(a.out, failures_path, rev.get("sha"))
     summary = {"rows": len(df), "dataset_revision": rev.get("sha"),
                "by_status": df["status"].value_counts().to_dict() if len(df) else {},
                "by_extract_version": df["extract_version"].fillna("none").value_counts().to_dict()
                if len(df) and "extract_version" in df else {},
-               "excluded_rows": len(ex),
+               "excluded_rows": len(ex), "failed_notices": n_failed,
                "model_no_kept_unreadable_ja": len(unread),
                "excluded_by_reason": ex["exclude_reason"].value_counts().to_dict() if len(ex) else {}}
     if a.publish:
         summary["commit"] = table.upload_table(
             a.table, f"analysis/extractions.parquet: {len(df)} rows (dataset {str(rev.get('sha'))[:12]})",
-            new_rows=len(df), excluded_path=excluded_path, excluded_rows=len(ex))
+            new_rows=len(df), excluded_path=excluded_path, excluded_rows=len(ex), failures_path=failures_path)
     print(json.dumps(summary, default=str), file=sys.stderr)
     return 0
 
@@ -663,6 +670,11 @@ def cmd_extras(a) -> int:
                 store(doc.notice_id, exc)
         with ThreadPoolExecutor(max_workers=max(1, a.workers)) as ex:
             list(ex.map(one, picked))
+    # notices the cap left unsent (2026-12-06): recorded as failures, as in _extract_batch
+    with open(fail_p, "a") as f:
+        for doc in todo[len(picked):]:
+            f.write(json.dumps({"notice_id": doc.notice_id, "model": a.model,
+                                "error": f"capped: not sent under --max-usd {a.max_usd}", "at": stamp}) + "\n")
     n = write_extras_csv(a.out, meta)
     not_sent = len(todo) - len(picked)
     print(json.dumps({"spent_usd": round(spent, 4), "estimated_usd": round(est, 4), "done": n_done,
