@@ -211,6 +211,17 @@ def _call(stage: str, cards: list[str], schema: dict, tool: str, budget: dict, c
     return raw, usage
 
 
+def record_error(check, what: str, exc: BaseException, n_items: int = 1) -> None:
+    """Record a failed digest model call on the run's LLMCheck (2026-12-05 rule). A refusal (llm.REFUSED: the model
+    answered and declined) is n_items item failures (check.refused), which hold only past half the notices; any
+    other ModelError is an API failure (check.failed) and holds."""
+    if str(exc) == llm.REFUSED:
+        for k in range(n_items):
+            check.refused(what if n_items == 1 else f"{what} #{k + 1}")
+    else:
+        check.failed(what, exc)
+
+
 def screen(cands: list[Candidate], budget: dict, call_fn=None, batch: int = SCREEN_BATCH,
            check=None) -> dict[str, dict]:
     """{notice_id: {score, reason, gist}} for every candidate (score -1 if
@@ -219,7 +230,7 @@ def screen(cands: list[Candidate], budget: dict, call_fn=None, batch: int = SCRE
     only when there are more candidates than the shortlist.
 
     check: the run's topic_mail.LLMCheck (2026-12-06). With it, a batch whose call fails after its retries is
-    recorded there (which holds a send) and its candidates are left unscored, so a draft can still be built;
+    recorded there (an API failure holds a send; a refusal counts as one item failure per notice in the batch) and its candidates are left unscored, so a draft can still be built;
     without it the ModelError is raised. The spend cap (CapError) is always raised."""
     call_fn = call_fn or llm.call
     out: dict[str, dict] = {}
@@ -231,7 +242,7 @@ def screen(cands: list[Candidate], budget: dict, call_fn=None, batch: int = SCRE
         except llm.ModelError as exc:
             if check is None:
                 raise
-            check.failed(f"screen batch {i // batch + 1} ({len(chunk)} notices)", exc)
+            record_error(check, f"screen batch {i // batch + 1} ({len(chunk)} notices)", exc, len(chunk))
             raw = {}
         else:
             if check is not None:

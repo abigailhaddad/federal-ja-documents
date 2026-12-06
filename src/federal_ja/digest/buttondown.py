@@ -26,6 +26,7 @@ the status code and Buttondown's ``code``/``detail`` only.
 
 from __future__ import annotations
 
+import sys
 import os
 import time
 from datetime import datetime, timedelta, timezone
@@ -115,7 +116,15 @@ def send_email(subject: str, body: str, *, metadata: dict, status: str = "about_
     filters = topic_filters()
     payload = {"subject": subject, "body": body, "status": "draft", "filters": filters,
                "metadata": {"kind": METADATA_KIND, **metadata}}
-    created = _write("POST", f"{API}/emails", payload, ok=(201,))
+    # One draft per edition (2026-12-05): a held run repeats hourly, and each used to POST a new draft. With
+    # metadata["edition"] set, a draft already made for that edition is updated in place (and is the one sent).
+    existing = drafts_for_edition(metadata["edition"]) if metadata.get("edition") else []
+    if existing:
+        created = _write("PATCH", f"{API}/emails/{existing[0]['id']}", payload)
+        for extra in existing[1:]:   # older duplicates from before this check: left alone, reported
+            print(f"note: another draft for edition {metadata['edition']}: {extra['id']}", file=sys.stderr)
+    else:
+        created = _write("POST", f"{API}/emails", payload, ok=(201,))
     r = _request("GET", f"{API}/emails/{created.get('id')}", headers=_headers())
     if r.status_code != 200:
         raise SendError(f"Buttondown could not read back draft {created.get('id')}: {_err(r)}; nothing was sent")
@@ -152,6 +161,26 @@ def _write(method: str, url: str, payload: dict, live: bool = False, ok=(200,)) 
             raise SendError(f"Buttondown refused the email ({method}): {_err(r)}")
         return r.json() if r.content else {}
     raise SendError(f"Buttondown {method} failed: {last}")
+
+
+def drafts_for_edition(edition: str, days: int = 5) -> list[dict]:
+    """This project's digest drafts (status draft, metadata.kind == METADATA_KIND) made in the last ``days`` days
+    for that edition (an Eastern date), newest first."""
+    start = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    url, params, out = f"{API}/emails", {"creation_date__start": start, "ordering": "-creation_date"}, []
+    for _ in range(20):
+        r = _request("GET", url, headers=_headers(), params=params)
+        if r.status_code != 200:
+            raise SendError(f"Buttondown email list failed: {_err(r)}")
+        j = r.json()
+        for e in j.get("results") or []:
+            md = e.get("metadata") or {}
+            if e.get("status") == "draft" and md.get("kind") == METADATA_KIND and md.get("edition") == edition:
+                out.append({"id": e.get("id")})
+        if not j.get("next"):
+            break
+        url, params = j["next"], None
+    return out
 
 
 def recent_digests(days: int = 10) -> list[dict]:

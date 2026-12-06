@@ -967,7 +967,7 @@ def test_digest_workflow_opens_an_issue_when_an_automatic_or_real_send_run_fails
     from pathlib import Path
     wf = yaml.safe_load((Path(__file__).resolve().parent.parent / ".github/workflows/digest.yml").read_text())
     n = wf["jobs"]["notify"]
-    assert n["needs"] == ["digest", "site"] and n["permissions"] == {"issues": "write"}
+    assert n["needs"] == ["digest", "site"] and n["permissions"] == {"issues": "write", "actions": "read"}
     cond = " ".join(n["if"].split())
     assert cond.startswith("${{ always() &&")
     for part in ("needs.digest.result == 'failure'", "needs.digest.result == 'cancelled'",
@@ -975,8 +975,9 @@ def test_digest_workflow_opens_an_issue_when_an_automatic_or_real_send_run_fails
                  "github.event_name == 'schedule'", "github.event_name == 'workflow_run'",
                  "(github.event_name == 'workflow_dispatch' && inputs.dry_run == false)"):
         assert part in cond
-    run = n["steps"][0]["run"]
+    run = n["steps"][-1]["run"]
     assert "gh issue list" in run and "gh issue comment" in run and "gh issue create" in run
+    assert "failure-set:" in run and "held_key" in run   # comments only when the failure set changes (2026-12-05)
     # no other job's permissions were narrowed by adding it; the digest job's own (2026-12-01) are only what it
     # needs: checkout, and reading the collection and extraction runs (digest/upstream.py)
     assert "permissions" not in wf and all("permissions" not in j for k, j in wf["jobs"].items()

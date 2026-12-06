@@ -57,15 +57,16 @@ name: Daily J&A digest email
 # cap hit there exits 3 before publishing, or any other failure), nothing is
 # sent and the run fails, so the notify job opens the usual issue.
 #
-# Held sends (2026-12-06, the rule for every Federal Data Stories newsletter):
-# a --send run that had any model call fail after its retries, no
-# ANTHROPIC_API_KEY, or a notice it covers listed in the dataset's
-# analysis/extraction_failures.json (written by extract-daily.yml) sends
-# nothing, saves no state and exits 3 (topic_mail.HELD_EXIT). That fails this
-# step, so "sent" is never set, the site job is skipped and notify opens the
-# issue. A failed model call also leaves a Buttondown draft of what was built.
-# The hourly schedule retries; a held day sends once the failure clears (an
-# upstream failure clears when extraction succeeds for that notice).
+# Held sends (rule revised 2026-12-05, for every Federal Data Stories newsletter): a --send run sends nothing,
+# saves no state and exits 3 (topic_mail.HELD_EXIT) when ANTHROPIC_API_KEY is missing, a model call failed after its
+# retries, a spend cap left notices unread (upstream extraction or transcription), the dataset's
+# analysis/extraction_failures.json can't be read (anything but a 404), or more than half of the window's notices
+# failed upstream one by one. One notice whose extraction or transcription failed, or one model refusal, does not
+# hold: it goes out as a plain line and is logged (picks.json model_calls.notes). A hold fails this step, so "sent"
+# is never set, the site job is skipped and notify opens the issue. A hold found mid-run leaves one Buttondown
+# draft of what was built (reused on each retry, keyed by metadata.edition). The hourly schedule retries; notify
+# comments on the open issue only when the failure set (picks.json held_key) changes. A held day sends once the
+# failure clears.
 #
 # Secrets: ANTHROPIC_API_KEY, HF_TOKEN (writes the state file and the archive),
 # BUTTONDOWN_API_KEY; CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (site deploy).
@@ -187,12 +188,33 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       issues: write
+      actions: read   # download this run's digest artifact
     steps:
+      # 2026-12-05: the hourly schedule retries a held day, so the same failure used to add a comment every hour.
+      # The digest step writes picks.json with held_key (run.py held_key: what failed, no error text). Comment only
+      # when that key differs from the one in the issue's latest comment (a hidden marker); a run with no key
+      # (a failure that is not a held send) is keyed by the two job results.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: digest
+          path: digest_artifact
       - name: Open or comment on issue on failure
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="Daily digest email run failed"
-          body="Run digest=${{ needs.digest.result }} site=${{ needs.site.result }}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          picks=$(find digest_artifact -name picks.json 2>/dev/null | head -1)
+          key=$([ -n "$picks" ] && jq -c '.held_key // empty | select(length > 0)' "$picks" 2>/dev/null || true)
+          [ -n "$key" ] || key="digest=${{ needs.digest.result }} site=${{ needs.site.result }}"
+          sig=$(printf '%s' "$key" | sha256sum | cut -c1-16)
+          body="Run digest=${{ needs.digest.result }} site=${{ needs.site.result }}: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          Failure set: $key
+          <!-- failure-set:$sig -->"
           num=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$num" ]; then gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"; else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+          if [ -z "$num" ]; then gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; exit 0; fi
+          last=$(gh issue view "$num" -R "$GITHUB_REPOSITORY" --json body,comments \
+                 -q '[.body, (.comments[].body)] | map(select(contains("failure-set:"))) | last // ""' \
+                 | grep -o 'failure-set:[0-9a-f]*' | tail -1 || true)
+          if [ "$last" = "failure-set:$sig" ]; then echo "same failure set as the last comment ($sig); not commenting"; exit 0; fi
+          gh issue comment "$num" -R "$GITHUB_REPOSITORY" --body "$body"

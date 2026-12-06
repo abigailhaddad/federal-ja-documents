@@ -1,5 +1,7 @@
-"""Held sends (2026-12-06): a failed model call, a missing ANTHROPIC_API_KEY, or an upstream extraction failure
-for a notice the email covers holds a --send run (topic_mail.LLMCheck, HELD_EXIT). No network, no paid calls."""
+"""Held sends (rule revised 2026-12-05): a failed model API call, a missing ANTHROPIC_API_KEY, a spend cap that
+left notices unread, or an unreadable source holds a --send run (topic_mail.LLMCheck, HELD_EXIT). One notice whose
+upstream extraction or transcription failed, or one refusal, does not; more than half of the notices doing so
+does. No network, no paid calls."""
 import json
 
 import pytest
@@ -7,7 +9,7 @@ from topic_mail import HELD_EXIT
 
 from federal_ja.analysis import llm, table
 from federal_ja.digest import candidates as cand_mod, model, run as digest_run, verify
-from tests.test_digest import NOW, T, FakeReader, _seed, args, pick
+from tests.test_digest import NOW, T, FakeReader, _seed, args, notice, pick
 
 
 def model_failing(tool_to_fail, picks=None, calls=None):
@@ -101,34 +103,58 @@ def test_missing_key_dry_run_still_builds_a_preview(tmp_path, monkeypatch):
     assert rep["model_calls"]["problems"] == ["no ANTHROPIC_API_KEY"]
 
 
-class ReaderWithFailures(FakeReader):
+class FourNotices(FakeReader):
+    """Four notices in the window (n1 has a document; the others are plain lines), nothing failed upstream."""
+    NOTICES = [notice(f"n{i}", f"2026-10-21T1{i}:00:00+00:00", "2026-10-20 10:00:00") for i in range(1, 5)]
+
+
+class ReaderWithFailures(FourNotices):
     FAILS = [{"notice_id": "n1", "stage": "extract", "error": "ModelError: overloaded"}]
 
     def extraction_failures(self):
         return list(self.FAILS)
 
 
-def test_upstream_failure_for_a_notice_in_the_email_holds_before_any_model_call(tmp_path):
+def test_one_upstream_extraction_failure_does_not_hold_and_is_logged(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
+    assert rep["extraction_failures"]["in_this_email"][0]["notice_id"] == "n1"
+    mc = rep["model_calls"]
+    assert mc["items"] == 4 and mc["problems"] == [] and mc["notes"] == ["upstream extract n1: ModelError: overloaded"]
+
+
+def test_more_than_half_of_the_notices_failing_upstream_holds(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": f"n{i}", "stage": "extract", "error": "x"}
+                                                      for i in (1, 2, 3)])
     calls = []
     rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls), reader=ReaderWithFailures)
-    assert rc == HELD_EXIT and calls == [] and sent == []
-    assert "upstream extract n1" in rep["held"][0]
-    assert rep["extraction_failures"]["in_this_email"][0]["notice_id"] == "n1"
+    assert rc == HELD_EXIT and calls == [] and sent == []          # known before any model call
+    assert "3 of 4 items failed, more than 50%" in rep["held"][0]
+    assert rep["held_key"] == ["item_failed: upstream extract n1", "item_failed: upstream extract n2",
+                               "item_failed: upstream extract n3"]
     assert not (tmp_path / "state.json").exists()
 
 
-def test_upstream_second_call_failure_holds_too(tmp_path, monkeypatch):
-    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "n1", "stage": "second_call", "error": "x"}])
+def test_exactly_half_failing_upstream_does_not_hold(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": f"n{i}", "stage": "extract", "error": "x"}
+                                                      for i in (1, 2)])
     rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
-    assert rc == HELD_EXIT and "upstream second_call n1" in rep["held"][0]
+    assert rc == 0 and rep["model_calls"]["problems"] == [] and len(rep["model_calls"]["notes"]) == 2
 
 
-def test_upstream_capped_notice_is_recorded_as_capped(tmp_path, monkeypatch):
+def test_a_notice_failing_in_two_stages_counts_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "n1", "stage": "extract", "error": "x"},
+                                                      {"notice_id": "n1", "stage": "second_call", "error": "y"}])
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == 0 and rep["model_calls"]["item_failures"] == ["upstream extract n1: x"]
+
+
+def test_upstream_capped_notice_is_recorded_as_capped_and_holds(tmp_path, monkeypatch):
     monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "n1", "stage": "extract",
                                                        "error": "capped: not sent under --max-usd 0.0"}])
     rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
     assert rc == HELD_EXIT and sent == []
-    assert "capped upstream extract n1: spend cap" in rep["held"][0]
+    assert "upstream extract n1: spend cap" in rep["held"][0] and "spend cap" in rep["held"][0]
 
 
 def test_upstream_failure_outside_the_email_does_not_hold(tmp_path, monkeypatch):
@@ -137,26 +163,64 @@ def test_upstream_failure_outside_the_email_does_not_hold(tmp_path, monkeypatch)
     rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
     assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
     assert rep["extraction_failures"] == {"listed": 1, "in_this_email": []}
+    assert rep["model_calls"]["notes"] == []
 
 
-class ReaderWithTranscriptionError(FakeReader):
+def test_an_unreadable_failures_file_holds_as_a_source_down(tmp_path, monkeypatch):
+    def boom(self):
+        raise RuntimeError("500 Server Error")
+    monkeypatch.setattr(ReaderWithFailures, "extraction_failures", boom)
+    calls = []
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls), reader=ReaderWithFailures)
+    assert rc == HELD_EXIT and calls == [] and sent == []
+    assert "source(s) couldn't be read" in rep["held"][0] and "extraction_failures.json" in rep["held"][0]
+    assert rep["held_key"] == ["source_down: analysis/extraction_failures.json"]
+
+
+class ReaderWithTranscriptionError(ReaderWithFailures):
+    FAILS = []
+
     def transcription_errors(self, ids):
         return [{"notice_id": "n1", "resource_id": "r1", "error": "APIConnectionError: timed out"}]
 
 
-def test_upstream_transcription_failure_holds(tmp_path):
-    calls = []
-    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls),
-                       reader=ReaderWithTranscriptionError)
-    assert rc == HELD_EXIT and calls == [] and sent == []
-    assert "upstream transcription n1 r1" in rep["held"][0]
+def test_one_upstream_transcription_failure_does_not_hold(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithTranscriptionError)
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
+    assert rep["model_calls"]["notes"] == ["upstream transcription n1 r1: APIConnectionError: timed out"]
 
 
 def test_pages_left_untranscribed_hold_as_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(ReaderWithTranscriptionError, "transcription_errors", lambda self, ids: [
         {"notice_id": "n1", "resource_id": "r1", "error": "untranscribed", "untranscribed_pages": 3}])
     rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithTranscriptionError)
-    assert rc == HELD_EXIT and sent == [] and "capped upstream transcription n1 r1" in rep["held"][0]
+    assert rc == HELD_EXIT and sent == [] and "upstream transcription n1 r1: spend cap" in rep["held"][0]
+
+
+def refusing(tool_to_refuse):
+    def call(prompt, *, schema, tool_name, model, max_tokens, effort, timeout):
+        if tool_name == tool_to_refuse:
+            raise llm.ModelError(llm.REFUSED)
+        return {"picks": [pick()]}, {"cost_usd": 0.01, "input_tokens": 100, "output_tokens": 50}
+    return call
+
+
+def test_a_refused_subject_is_an_item_failure_and_does_not_hold(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=refusing("record_subject"), reader=FourNotices)
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
+    assert rep["model_calls"]["failed"] == 0 and rep["model_calls"]["notes"] == ["subject: the model declined"]
+
+
+def test_a_refused_screen_batch_counts_each_notice_and_holds_past_half(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=refusing("record_scores"), reader=FourNotices)
+    assert rc == HELD_EXIT                                         # 4 of 4 notices unscored by refusal
+    assert rep["model_calls"]["failed"] == 0 and len(rep["model_calls"]["item_failures"]) == 4
+    assert "4 of 4 items failed" in rep["held"][0]
+
+
+def test_an_api_failure_still_holds_with_item_denominators_set(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing("record_subject"), reader=FourNotices)
+    assert rc == HELD_EXIT and rep["held_key"] == ["failed: subject"]
 
 
 def test_reader_transcription_errors_leave_out_declines(tmp_path):
@@ -180,7 +244,9 @@ def test_reader_transcription_errors_leave_out_declines(tmp_path):
     assert r.transcription_errors([]) == []
 
 
-def test_dry_run_with_a_failure_reports_it_and_sends_nothing(tmp_path):
+def test_dry_run_with_a_failure_reports_it_and_sends_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": f"n{i}", "stage": "extract", "error": "x"}
+                                                      for i in (1, 2, 3)])
     rc, sent, rep = go(tmp_path, "--dry-run", call_fn=model_failing(None), reader=ReaderWithFailures)
     assert rc == 0 and sent == [] and rep["model_calls"]["problems"]
 

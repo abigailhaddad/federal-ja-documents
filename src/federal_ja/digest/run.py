@@ -11,16 +11,26 @@ from those entries).
 A --send run with no new notices over a working day (not a weekend or a
 holidays.yaml day) sends nothing, keeps the state and returns 2.
 
-Held sends (2026-12-06, the owner's rule for every Federal Data Stories newsletter): a --send run never sends
-when any of its model calls (screen, ranking, gist shortening, subject) failed after its retries, when
-ANTHROPIC_API_KEY is missing, or when a notice the email covers is listed in analysis/extraction_failures.json
-(its extraction or second call failed upstream, or a spend cap left it unsent) or has scanned pages still
-without text (a failed transcription, or pages the transcription cap left; declines that are never retried
-excepted). One topic_mail.LLMCheck records all of these. A missing key or an upstream failure is known before any model call, so the run stops there (no spend, nothing drafted); a model
-call that fails mid-run leaves a Buttondown draft of what was built, for a look, never sent. Either way the state
-is unchanged, nothing is archived, and the run returns HELD_EXIT (3), which fails the workflow and opens the
-usual issue. These come before the quiet-day branches, so a day that looks quiet because calls failed is held,
-not skipped. A sentence the checks in verify.py turn down is not a failure.
+Held sends (rule revised 2026-12-05, for every Federal Data Stories newsletter: hold when our side is broken or a
+whole source is unreadable; don't block the email for one item that broke on the government side). A --send run
+never sends when
+- ANTHROPIC_API_KEY is missing, or any model call (screen batch, ranking, gist shortening, subject) failed after its
+  retries with an API error (llm.failed);
+- a spend cap left notices unread: an upstream extraction the cap left unsent (analysis/extraction_failures.json,
+  error "capped...") or scanned pages the transcription cap left without text (llm.capped);
+- a source can't be read: analysis/extraction_failures.json fails with anything but a 404 (llm.source_down);
+- more than half of the notices in the digest's window failed one by one (llm.items(len(candidates)) is the
+  denominator; a notice counts once).
+It does send, and logs under model_calls.notes in picks.json, when one notice's upstream extraction or second call
+failed, one notice's scanned attachment failed transcription (permanent declines, refusal or content filtering, were
+never counted), or the model refused (llm.refused: the call worked and declined, so it is an item failure, per
+notice for a screen batch). One topic_mail.LLMCheck records all of these. A missing key or an upstream hold is known
+before any model call, so the run stops there (no spend, nothing drafted); a hold found mid-run leaves a Buttondown
+draft of what was built, never sent. A repeated held run updates that one draft (metadata edition = the Eastern
+date) rather than adding another. Either way the state is unchanged, nothing is archived, and the run returns
+HELD_EXIT (3), which fails the workflow; picks.json's held_key names the failures, and the workflow's notify job
+comments on the open issue only when that set changes. These come before the quiet-day branches, so a day that
+looks quiet because calls failed is held, not skipped. A sentence the checks in verify.py turn down is not a failure.
 
 --dry-run never sends, never writes the state or the archive and never calls
 Buttondown.
@@ -208,8 +218,23 @@ def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_f
         report["traceback"] = traceback.format_exc()[-3000:]
         raise
     finally:
-        report["model_calls"] = {**llm_check.summary(), "problems": llm_check.problems}
+        report["model_calls"] = {**llm_check.summary(), "problems": llm_check.problems, "notes": llm_check.notes}
+        report["held_key"] = held_key(llm_check)
         (a.out / "picks.json").write_text(json.dumps(report, indent=1, default=str, ensure_ascii=False))
+
+
+def held_key(check) -> list[str]:
+    """A stable name for why a run holds, for the notify job: one entry per failure, the part before the first
+    ': ' (what failed, with no error text, which can change between runs). Empty when nothing holds."""
+    if not check.problems:
+        return []
+    out = ["no key"] if check.missing_key else []
+    for kind, items in (("failed", check.failures), ("capped", check.capped_items),
+                        ("source_down", check.sources_down)):
+        out += [f"{kind}: {x.split(': ', 1)[0]}" for x in items]
+    if check.items_over_share:
+        out += [f"item_failed: {x.split(': ', 1)[0]}" for x in check.item_failures]
+    return sorted(set(out))
 
 
 def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_fn, recent_fn, now, as_of,
@@ -287,11 +312,22 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         model.CONFIG["rank"] = {**model.CONFIG["rank"], "prompt": model.CONFIG["rank"]["prompt"] + "\n\n" + add}
         report["rank_addendum"] = add
     cands = build_candidates(rows, docs, links, ext)
-    # Upstream extraction failures (2026-12-06): a notice this email covers whose extraction or second call failed
-    # would go out without its fields, so it holds the send. Failures for notices outside the email don't.
-    fails = reader.extraction_failures()
+    # The run's items: the notices in this digest's window (after the age and type exclusions). Item failures are
+    # counted against this, and hold only past half of it (2026-12-05 rule, topic_mail.ITEM_FAILURE_SHARE).
+    llm_check.items(len(cands))
+    # Upstream extraction failures: a notice in the window whose extraction or second call failed goes out as a
+    # plain line without its fields. One of them is an item failure (logged, not held); a spend cap upstream
+    # (error starts "capped") left it unread, so it holds. A failures file that can't be read for any reason but a
+    # 404 means a source is down: it holds (reader.extraction_failures raises, caught here).
+    broken: set[str] = set()   # notices already recorded as an item failure
+    try:
+        fails = reader.extraction_failures()
+    except Exception as exc:
+        fails = None
+        llm_check.source_down("analysis/extraction_failures.json", exc)
+        report["extraction_failures"] = f"unreadable: {type(exc).__name__}: {str(exc)[:200]}"
     if fails is None:
-        report["extraction_failures"] = "no analysis/extraction_failures.json at this dataset commit"
+        report.setdefault("extraction_failures", "no analysis/extraction_failures.json at this dataset commit")
         print(f"note: {report['extraction_failures']}", file=sys.stderr)
     else:
         ids = {c.notice_id for c in cands}
@@ -300,19 +336,23 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         for f in here:
             what = f"upstream {f.get('stage') or 'extract'} {f['notice_id']}"
             if str(f.get("error") or "").startswith("capped"):   # left unsent by a spend cap upstream
-                llm_check.failed(f"capped {what}", "spend cap")
-            else:
-                llm_check.failed(what, f.get("error") or "failed")
+                llm_check.capped(what, "spend cap")
+            elif f["notice_id"] not in broken:   # a notice counts once, whatever failed for it
+                broken.add(f["notice_id"])
+                llm_check.item_failed(what, f.get("error") or "failed")
     # ...and the collection's machine transcription of scanned pages: a failed one leaves those pages without
-    # text (declines that are never retried are not counted; candidates.DatasetReader.transcription_errors)
+    # text (permanent declines, refusal or content filtering, are never retried and stay out of this list;
+    # candidates.DatasetReader.transcription_errors). One failed attachment is an item failure; pages left
+    # untranscribed by the transcription cap are llm.capped and hold.
     tx = reader.transcription_errors([c.notice_id for c in cands])
     report["transcription_errors"] = tx
     for t in tx:
         what = f"upstream transcription {t['notice_id']} {t['resource_id']}"
         if t["error"] == "untranscribed":   # pages left without text and no error: the cap, or transcription not run
-            llm_check.failed(f"capped {what}", "spend cap (or transcription not run)")
-        else:
-            llm_check.failed(what, t["error"])
+            llm_check.capped(what, "spend cap (or transcription not run)")
+        elif t["notice_id"] not in broken:
+            broken.add(t["notice_id"])
+            llm_check.item_failed(what, t["error"])
     # Known before any model call: hold now, with no spend and nothing drafted.
     if a.send and llm_check.problems:
         (a.out / "digest.md").write_text("(held, nothing sent: " + " | ".join(llm_check.problems) + ")\n")
@@ -338,7 +378,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
             raw, sent = model.rank(short, budget, call_fn)
             llm_check.ok()
         except llm.ModelError as exc:   # recorded: holds the send; the draft says nothing was picked
-            llm_check.failed("rank", exc)
+            model.record_error(llm_check, "rank", exc)
     report["ranked"] = [c.notice_id for c in sent]
     report["model_answer"] = raw
     by_id = {c.notice_id: c for c in sent}
@@ -361,7 +401,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         except model.CapError:
             raise
         except Exception as exc:   # retry_too_long keeps the line without a summary; the failure holds a send
-            llm_check.failed("gist shorten", exc)
+            model.record_error(llm_check, "gist shorten", exc)
             raise
         llm_check.ok()
         return out
@@ -382,7 +422,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
                                                          render.subject_room())
             report["subject_model"] = {"options": options, "chosen": written, "turned_down": turned_down}
         except llm.ModelError as exc:
-            llm_check.failed("subject", exc)
+            model.record_error(llm_check, "subject", exc)
             report["subject_model"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
         else:
             llm_check.ok()
@@ -409,7 +449,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
     meta = {"from_watermark": st.watermark(state).isoformat() if st.watermark(state) else None,
             "to_watermark": new_wm.isoformat() if new_wm else None, "dataset_revision": rev,
             "notices_reviewed": len(cands), "picks": [p["notice_id"] for p in picks],
-            "digest_version": model.VERSION}
+            "digest_version": model.VERSION, "edition": today_et}
     # A model call failed (2026-12-06): save what was built as a Buttondown draft, never sent, and hold. This
     # comes before the quiet-day branches below: a day that looks quiet because a call failed is not quiet.
     if llm_check.problems:
