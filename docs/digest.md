@@ -298,10 +298,18 @@ Everything dropped is listed with its reason in `picks.json`
   `held`, `held_key`, `extraction_failures`, `transcription_errors` in
   `picks.json`). The hold comes before the zero-picks, Thanksgiving and
   quiet-day branches, so a day that looks quiet because calls failed is held,
-  not skipped. The run fails and the hourly schedule retries. A repeated hold
-  reuses one Buttondown draft (updated in place, matched on its
-  `edition` metadata, the Eastern date) and the notify job comments on the open
-  issue only when the set of failures (`held_key`) changes. A sentence the
+  not skipped. The run fails and the hourly schedule retries, **twice per
+  edition, then stops** (2026-12-05): a repeated hold reuses one Buttondown
+  draft (updated in place, matched on its `edition` metadata, the Eastern
+  date) whose `held_attempts` metadata counts the holds. At 2, later scheduled
+  and workflow_run runs that day (`--held-cap 2`) exit 0 before any model call
+  or Buttondown write, logging "held twice for <date>; not retrying until
+  tomorrow or a manual run", so there is no new issue comment. A manual
+  dispatch (`--held-cap 0`) still counts but never stops, so it can try again; the next Eastern date starts at
+  0. A hold known before any model call (missing key, upstream hold) leaves no
+  draft, costs nothing, and is not counted. If the draft lookup fails the run
+  carries on. The notify job comments on the open issue only when the set of
+  failures (`held_key`) changes. A sentence the
   checks turn down is not a failure.
 * **One email a day:** once a digest has been sent on an Eastern-time day,
   every later run that day sends nothing, even if it finds new notices; they

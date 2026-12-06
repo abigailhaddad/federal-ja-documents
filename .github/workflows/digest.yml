@@ -64,9 +64,12 @@ name: Daily J&A digest email
 # failed upstream one by one. One notice whose extraction or transcription failed, or one model refusal, does not
 # hold: it goes out as a plain line and is logged (picks.json model_calls.notes). A hold fails this step, so "sent"
 # is never set, the site job is skipped and notify opens the issue. A hold found mid-run leaves one Buttondown
-# draft of what was built (reused on each retry, keyed by metadata.edition). The hourly schedule retries; notify
-# comments on the open issue only when the failure set (picks.json held_key) changes. A held day sends once the
-# failure clears.
+# draft of what was built (reused on each retry, keyed by metadata.edition). The hourly schedule retries, but only
+# twice a day (2026-12-05, owner's "try twice and then stop"): the draft's metadata.held_attempts counts holds, and
+# at 2 an automatic run exits before any model call or Buttondown write ("held twice for <date>; not retrying
+# until tomorrow or a manual run"), exit 0, so no new issue comment. A manual dispatch (--held-cap 0) still counts but never stops; the next
+# Eastern date starts over. A held day sends once the failure clears and a run goes. notify comments on the open
+# issue only when the failure set (picks.json held_key) changes.
 #
 # Secrets: ANTHROPIC_API_KEY, HF_TOKEN (writes the state file and the archive),
 # BUTTONDOWN_API_KEY; CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID (site deploy).
@@ -147,13 +150,17 @@ jobs:
             if [ "$MODE" != "--dry-run" ]; then echo "a preview window needs a dry run"; exit 1; fi
             WINDOW=(--first-seen-from "${W%%,*}" --first-seen-to "${W##*,}" --as-of "${W##*,}")
           fi
-          echo "mode: $MODE ${WINDOW[*]}"
+          # try twice, then stop (2026-12-05): automatic runs (schedule, workflow_run) stop for the day after two
+          # held attempts; a manual dispatch counts but never stops (--held-cap 0)
+          CAP=(--held-cap 2)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then CAP=(--held-cap 0); fi
+          echo "mode: $MODE ${WINDOW[*]} ${CAP[*]}"
           if [ "$MODE" = "--send" ]; then
             # no send after a failed collection or extraction run (a spend cap hit, or any failure): exit 1 here
             uv run python -m federal_ja.digest.upstream
           fi
           uv run python -m federal_ja.analysis digest $MODE --out work/digest "${WINDOW[@]}" \
-            --max-usd "${{ inputs.max_usd || '1.00' }}" 2> >(tee work_digest.log >&2)
+            --max-usd "${{ inputs.max_usd || '1.00' }}" "${CAP[@]}" 2> >(tee work_digest.log >&2)
           # "sent" is set in picks.json only after the email, the state and the
           # archive entry were all saved; the site job runs only then
           echo "sent=$(jq -r '.sent // false' work/digest/picks.json)" >> "$GITHUB_OUTPUT"

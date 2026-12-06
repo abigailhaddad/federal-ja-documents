@@ -176,7 +176,7 @@ def drafts_for_edition(edition: str, days: int = 5) -> list[dict]:
         for e in j.get("results") or []:
             md = e.get("metadata") or {}
             if e.get("status") == "draft" and md.get("kind") == METADATA_KIND and md.get("edition") == edition:
-                out.append({"id": e.get("id")})
+                out.append({"id": e.get("id"), "metadata": md})
         if not j.get("next"):
             break
         url, params = j["next"], None

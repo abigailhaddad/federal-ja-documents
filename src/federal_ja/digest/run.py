@@ -89,6 +89,10 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
                    help="leave out notices posted more than N days before the digest date (default 14)")
     p.add_argument("--initial-lookback-hours", type=float, default=36,
                    help="with no saved state, cover notices first seen in the last N hours (default 36)")
+    p.add_argument("--held-cap", type=int, default=None, metavar="N",
+                   help="with --send: after N held runs for the same edition (Eastern date), stop before any model "
+                        "call or Buttondown write until the next day (0 = count holds, never stop; the workflow sets 2 for scheduled "
+                        "and workflow_run runs and 0 for a manual dispatch; unset = no lookup)")
     p.add_argument("--zero-picks", choices=["send", "skip"], default="send",
                    help="when nothing is picked: send the one-line 'nothing WOAH-worthy' email (default) or skip")
     p.add_argument("--hold-under", type=int, default=5,
@@ -187,7 +191,8 @@ def recover_from_buttondown(state: dict, store, recent_fn) -> dict:
 
 
 def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_fn=None, call_fn=None,
-        send_fn=buttondown.send_email, recent_fn=buttondown.recent_digests, now: datetime | None = None,
+        send_fn=buttondown.send_email, recent_fn=buttondown.recent_digests, drafts_fn=buttondown.drafts_for_edition,
+        now: datetime | None = None,
         llm_check: LLMCheck | None = None) -> int:
     now = now or datetime.now(timezone.utc)
     llm_check = llm_check if llm_check is not None else LLMCheck()   # notes a missing ANTHROPIC_API_KEY
@@ -207,7 +212,7 @@ def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_f
                     "run_at": now.isoformat(), "as_of": as_of.isoformat()}
     try:
         return _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_fn, recent_fn, now,
-                    as_of, today_et, manual, llm_check)
+                    as_of, today_et, manual, llm_check, drafts_fn)
     except HeldSend as held:
         report["held"] = held.problems
         report["held_draft"] = held.result
@@ -239,7 +244,7 @@ def held_key(check) -> list[str]:
 
 
 def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_fn, recent_fn, now, as_of,
-         today_et, manual, llm_check) -> int:
+         today_et, manual, llm_check, drafts_fn=None) -> int:
     if manual:
         state = st.empty_state()
         after, until = _iso(a.first_seen_from), _iso(a.first_seen_to)
@@ -281,6 +286,27 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         (a.out / "digest.md").write_text(f"(skipped: {report['skipped']})\n")
         print(report["skipped"], file=sys.stderr)
         return 0
+
+    # Try twice, then stop (2026-12-05): each held run costs up to about $0.20 in model calls, and the hourly schedule
+    # repeats it. A held run leaves one Buttondown draft per edition whose metadata.held_attempts counts the holds;
+    # at --held-cap the later automatic runs that day exit here, before any model call or Buttondown write. The
+    # next Eastern date is a new edition (count 0), and a manual dispatch passes --held-cap 0 (counts, never stops). A failed lookup carries on
+    # (the send path protects against a double send).
+    held_before = 0
+    if a.send and a.held_cap is not None and drafts_fn is not None:
+        try:
+            drafts = drafts_fn(today_et)
+            held_before = max([int((d.get("metadata") or {}).get("held_attempts") or 0) for d in drafts] or [0])
+        except Exception as exc:   # fail open
+            print(f"held-attempt lookup failed ({type(exc).__name__}: {str(exc)[:150]}); carrying on", file=sys.stderr)
+        if a.held_cap and held_before >= a.held_cap:
+            report["skipped"] = (f"held {held_before} time(s) for {today_et}; not retrying until tomorrow or a "
+                                 "manual run")
+            report["held_attempts"] = held_before
+            (a.out / "digest.md").write_text(f"(skipped: {report['skipped']})\n")
+            print(f"held {'twice' if held_before == 2 else f'{held_before} times'} for {today_et}; "
+                  "not retrying until tomorrow or a manual run", file=sys.stderr)
+            return 0
 
     # Empty weekday (2026-11-28): no new notices in a window that covers a working day means collection did not
     # run or found nothing, not that agencies posted nothing (the Nov 24 email said "Nothing WOAH-worthy today
@@ -451,10 +477,12 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
             "to_watermark": new_wm.isoformat() if new_wm else None, "dataset_revision": rev,
             "notices_reviewed": len(cands), "picks": [p["notice_id"] for p in picks],
             "digest_version": model.VERSION, "edition": today_et}
+    report["held_attempts"] = held_before
     # A model call failed (2026-12-06): save what was built as a Buttondown draft, never sent, and hold. This
     # comes before the quiet-day branches below: a day that looks quiet because a call failed is not quiet.
     if llm_check.problems:
-        draft = send_fn(subject, body, metadata=meta, status="draft")
+        report["held_attempts"] = held_before + 1
+        draft = send_fn(subject, body, metadata={**meta, "held_attempts": held_before + 1}, status="draft")
         raise HeldSend(llm_check.problems, {"action": "draft saved, not sent", **(draft or {})})
     quiet_holiday = is_quiet_holiday(date.fromisoformat(today_et))
     if not picks and (a.zero_picks == "skip" or quiet_holiday):

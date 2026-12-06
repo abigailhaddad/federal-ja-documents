@@ -3,6 +3,7 @@ left notices unread, or an unreadable source holds a --send run (topic_mail.LLMC
 upstream extraction or transcription failed, or one refusal, does not; more than half of the notices doing so
 does. No network, no paid calls."""
 import json
+from datetime import timedelta
 
 import pytest
 from topic_mail import HELD_EXIT
@@ -333,3 +334,50 @@ def test_a_retry_run_hours_after_a_sent_edition_makes_no_model_call_and_sends_no
     rc, sent2, rep2 = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls), now=NOW + timedelta(hours=2.5))
     assert rc == 0 and sent2 == [] and calls == []
     assert rep2["skipped"].startswith("a digest was already sent today")
+
+
+class DraftStore:
+    """A fake Buttondown: send_fn keeps one draft per edition; drafts_fn reads its metadata back."""
+    def __init__(self):
+        self.drafts = {}
+
+    def send(self, subject, body, *, metadata, status, **kw):
+        if status == "draft":
+            self.drafts[metadata["edition"]] = {"id": "d1", "metadata": metadata}
+        return {"id": "d1", "status": status, "absolute_url": "https://example.invalid/x"}
+
+    def lookup(self, edition):
+        return [self.drafts[edition]] if edition in self.drafts else []
+
+
+def tick(tmp_path, store, *extra, calls, now=NOW, drafts_fn=None):
+    rc = digest_run.run(args(tmp_path, "--send", *extra), reader_factory=FakeReader, revision_fn=lambda: "rev1",
+                        call_fn=model_failing("record_picks", calls=calls), send_fn=store.send,
+                        recent_fn=lambda: [], drafts_fn=drafts_fn or store.lookup, now=now)
+    return rc, json.loads((tmp_path / "out" / "picks.json").read_text())
+
+
+def test_try_twice_then_stop(tmp_path):
+    store, calls = DraftStore(), []
+    rc, rep = tick(tmp_path, store, "--held-cap", "2", calls=calls)
+    assert rc == HELD_EXIT and store.drafts["2026-10-21"]["metadata"]["held_attempts"] == 1   # first hold proceeds
+    rc, rep = tick(tmp_path, store, "--held-cap", "2", calls=calls)
+    assert rc == HELD_EXIT and store.drafts["2026-10-21"]["metadata"]["held_attempts"] == 2   # second proceeds
+    n = len(calls)
+    rc, rep = tick(tmp_path, store, "--held-cap", "2", calls=calls)                           # third: no work
+    assert rc == 0 and len(calls) == n and rep["skipped"].startswith("held 2 time(s) for 2026-10-21")
+    assert store.drafts["2026-10-21"]["metadata"]["held_attempts"] == 2
+    # a manual run (no cap) after two holds proceeds, and counts on
+    rc, rep = tick(tmp_path, store, "--held-cap", "0", calls=calls)
+    assert rc == HELD_EXIT and len(calls) > n and store.drafts["2026-10-21"]["metadata"]["held_attempts"] == 3
+    # a new Eastern day is a new edition: starts again
+    rc, rep = tick(tmp_path, store, "--held-cap", "2", calls=calls, now=NOW + timedelta(days=1))
+    assert rc == HELD_EXIT and "skipped" not in rep and store.drafts["2026-10-22"]["metadata"]["held_attempts"] == 1
+
+
+def test_a_failed_draft_lookup_carries_on(tmp_path):
+    def boom(edition):
+        raise RuntimeError("buttondown down")
+    calls = []
+    rc, rep = tick(tmp_path, DraftStore(), "--held-cap", "2", calls=calls, drafts_fn=boom)
+    assert rc == HELD_EXIT and calls
