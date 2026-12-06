@@ -93,8 +93,9 @@ the same day's extraction run, which the digest waits for.
    longest first (Haiku can't count characters reliably). The code takes the
    first that fits and passes the checks. The prompt says not to make a
    proposal sound done: keep "to", "plans to" or "proposes" when the pick
-   does. A failed call, the spend cap, or no passing option falls back to
-   the headline cut at a word.
+   does. No passing option falls back to the headline cut at a word. A
+   failed call also falls back, but only for the draft: since 2026-12-06 it
+   holds the send (see "Held sends" below). The spend cap fails the run.
 
 The rubric (in `prompts.yaml`): very large dollar values or extensions;
 candid admissions of agency dysfunction (staff losses, deferred resignation,
@@ -267,6 +268,29 @@ Everything dropped is listed with its reason in `picks.json`
   more Eastern days old, so there is an email at least every 3 days (a stalled
   collection still shows up) and held notices stay far from the 14-day age
   cutoff. `--hold-under 0` turns this off; `--max-gap-days` sets the 3.
+* **Held sends** (2026-12-06, the rule for every Federal Data Stories
+  newsletter): a send run sends nothing, keeps the state and exits 3
+  (`topic_mail.HELD_EXIT`) when any model call (screen, ranking, gist
+  shortening, subject) failed after its retries, when `ANTHROPIC_API_KEY` is
+  missing, or when a notice the email covers has an upstream failure: listed
+  in the dataset's `analysis/extraction_failures.json` (its extraction or
+  second call failed, or a spend cap left it unsent; written by
+  `extract-daily.yml` with the table), or with scanned pages still without
+  text (a failed transcription, or pages left untranscribed by the cap).
+  Failures for notices the email doesn't cover don't hold it. Model
+  declines that are never retried (an extraction refusal; a transcription
+  refusal or content-filter block) are not counted. A missing key or an
+  upstream failure is known before any model call, so the run stops there
+  with no spend and nothing drafted; a model call failing mid-run leaves a
+  Buttondown draft of what was built, never sent. One `topic_mail.LLMCheck`
+  records all of it (`model_calls`, `held`, `extraction_failures`,
+  `transcription_errors` in `picks.json`). The hold comes before the
+  zero-picks, Thanksgiving and quiet-day branches, so a day that looks quiet
+  because calls failed is held, not skipped. The run fails, the notify job
+  opens the issue, and the hourly schedule retries. Before this, a failed
+  subject or gist call fell back and the email went out, and an extraction
+  failure let the notice go out without its fields. A sentence the checks
+  turn down is not a failure.
 * **One email a day:** once a digest has been sent on an Eastern-time day,
   every later run that day sends nothing, even if it finds new notices; they
   stay after the watermark and go in the next day's digest (2026-10-22).

@@ -11,6 +11,17 @@ from those entries).
 A --send run with no new notices over a working day (not a weekend or a
 holidays.yaml day) sends nothing, keeps the state and returns 2.
 
+Held sends (2026-12-06, the owner's rule for every Federal Data Stories newsletter): a --send run never sends
+when any of its model calls (screen, ranking, gist shortening, subject) failed after its retries, when
+ANTHROPIC_API_KEY is missing, or when a notice the email covers is listed in analysis/extraction_failures.json
+(its extraction or second call failed upstream, or a spend cap left it unsent) or has scanned pages still
+without text (a failed transcription, or pages the transcription cap left; declines that are never retried
+excepted). One topic_mail.LLMCheck records all of these. A missing key or an upstream failure is known before any model call, so the run stops there (no spend, nothing drafted); a model
+call that fails mid-run leaves a Buttondown draft of what was built, for a look, never sent. Either way the state
+is unchanged, nothing is archived, and the run returns HELD_EXIT (3), which fails the workflow and opens the
+usual issue. These come before the quiet-day branches, so a day that looks quiet because calls failed is held,
+not skipped. A sentence the checks in verify.py turn down is not a failure.
+
 --dry-run never sends, never writes the state or the archive and never calls
 Buttondown.
 """
@@ -26,6 +37,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import yaml
+from topic_mail import HELD_EXIT, HeldSend, LLMCheck
 
 from ..analysis import llm
 from . import archive as ar, buttondown, model, render, state as st, verify
@@ -165,8 +177,10 @@ def recover_from_buttondown(state: dict, store, recent_fn) -> dict:
 
 
 def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_fn=None, call_fn=None,
-        send_fn=buttondown.send_email, recent_fn=buttondown.recent_digests, now: datetime | None = None) -> int:
+        send_fn=buttondown.send_email, recent_fn=buttondown.recent_digests, now: datetime | None = None,
+        llm_check: LLMCheck | None = None) -> int:
     now = now or datetime.now(timezone.utc)
+    llm_check = llm_check if llm_check is not None else LLMCheck()   # notes a missing ANTHROPIC_API_KEY
     manual = any([a.first_seen_from, a.first_seen_to, a.posted_from, a.posted_to])
     if a.send and (manual or a.as_of):
         raise SystemExit("--send cannot be combined with the backtest window options")
@@ -183,17 +197,23 @@ def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_f
                     "run_at": now.isoformat(), "as_of": as_of.isoformat()}
     try:
         return _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_fn, recent_fn, now,
-                    as_of, today_et, manual)
+                    as_of, today_et, manual, llm_check)
+    except HeldSend as held:
+        report["held"] = held.problems
+        report["held_draft"] = held.result
+        print("HELD, nothing sent: " + " | ".join(held.problems), file=sys.stderr)
+        return HELD_EXIT
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
         report["traceback"] = traceback.format_exc()[-3000:]
         raise
     finally:
+        report["model_calls"] = {**llm_check.summary(), "problems": llm_check.problems}
         (a.out / "picks.json").write_text(json.dumps(report, indent=1, default=str, ensure_ascii=False))
 
 
 def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_fn, recent_fn, now, as_of,
-         today_et, manual) -> int:
+         today_et, manual, llm_check) -> int:
     if manual:
         state = st.empty_state()
         after, until = _iso(a.first_seen_from), _iso(a.first_seen_to)
@@ -267,18 +287,58 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
         model.CONFIG["rank"] = {**model.CONFIG["rank"], "prompt": model.CONFIG["rank"]["prompt"] + "\n\n" + add}
         report["rank_addendum"] = add
     cands = build_candidates(rows, docs, links, ext)
+    # Upstream extraction failures (2026-12-06): a notice this email covers whose extraction or second call failed
+    # would go out without its fields, so it holds the send. Failures for notices outside the email don't.
+    fails = reader.extraction_failures()
+    if fails is None:
+        report["extraction_failures"] = "no analysis/extraction_failures.json at this dataset commit"
+        print(f"note: {report['extraction_failures']}", file=sys.stderr)
+    else:
+        ids = {c.notice_id for c in cands}
+        here = [f for f in fails if f.get("notice_id") in ids]
+        report["extraction_failures"] = {"listed": len(fails), "in_this_email": here}
+        for f in here:
+            what = f"upstream {f.get('stage') or 'extract'} {f['notice_id']}"
+            if str(f.get("error") or "").startswith("capped"):   # left unsent by a spend cap upstream
+                llm_check.failed(f"capped {what}", "spend cap")
+            else:
+                llm_check.failed(what, f.get("error") or "failed")
+    # ...and the collection's machine transcription of scanned pages: a failed one leaves those pages without
+    # text (declines that are never retried are not counted; candidates.DatasetReader.transcription_errors)
+    tx = reader.transcription_errors([c.notice_id for c in cands])
+    report["transcription_errors"] = tx
+    for t in tx:
+        what = f"upstream transcription {t['notice_id']} {t['resource_id']}"
+        if t["error"] == "untranscribed":   # pages left without text and no error: the cap, or transcription not run
+            llm_check.failed(f"capped {what}", "spend cap (or transcription not run)")
+        else:
+            llm_check.failed(what, t["error"])
+    # Known before any model call: hold now, with no spend and nothing drafted.
+    if a.send and llm_check.problems:
+        (a.out / "digest.md").write_text("(held, nothing sent: " + " | ".join(llm_check.problems) + ")\n")
+        raise HeldSend(llm_check.problems, {"action": "held before any model call; nothing drafted"})
     report["with_extraction_row"] = sum(1 for c in cands if c.extraction)
     report["with_document_text"] = sum(1 for c in cands if any(p.text.strip() and p.resource_id != "sam_description"
                                                                for p in c.doc.pages))
     budget = {"max_usd": a.max_usd, "spent": 0.0, "calls": []}
     report["budget"] = budget
     short = cands
-    scores = model.screen(cands, budget, call_fn) if cands else {}
+    calls = llm_check.available    # no key: no calls (a send was already held above); a preview still builds
+    if calls and cands:
+        scores = model.screen(cands, budget, call_fn, check=llm_check)
+    else:
+        scores = {c.notice_id: {"score": -1, "reason": "not scored (no model call)", "gist": ""} for c in cands}
     if len(cands) > a.shortlist:
         short = model.shortlist(cands, scores, a.shortlist)
     report["screen"] = [{"notice_id": c.notice_id, "title": c.meta.get("title"), **scores[c.notice_id]}
                         for c in sorted(cands, key=lambda c: -scores[c.notice_id]["score"])]
-    raw, sent = ({"picks": []}, []) if not short else model.rank(short, budget, call_fn)
+    raw, sent = {"picks": []}, []
+    if short and calls:
+        try:
+            raw, sent = model.rank(short, budget, call_fn)
+            llm_check.ok()
+        except llm.ModelError as exc:   # recorded: holds the send; the draft says nothing was picked
+            llm_check.failed("rank", exc)
     report["ranked"] = [c.notice_id for c in sent]
     report["model_answer"] = raw
     by_id = {c.notice_id: c for c in sent}
@@ -293,15 +353,27 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
     gists, gists_dropped = verify.verify_gists({k: v.get("gist") for k, v in scores.items()},
                                                {c.notice_id: c for c in cands})
     # one shorter try for a gist that failed only the length check (2026-11-30), checked again like any gist
-    gists, gists_dropped = verify.retry_too_long(
-        gists, gists_dropped, {c.notice_id: c for c in cands},
-        lambda long: model.shorten_gists(long, budget, call_fn, max_words=verify.GIST_SHORTEN_TO))
+    def shorten(long):
+        if not calls:
+            raise llm.ModelError("no ANTHROPIC_API_KEY")
+        try:
+            out = model.shorten_gists(long, budget, call_fn, max_words=verify.GIST_SHORTEN_TO)
+        except model.CapError:
+            raise
+        except Exception as exc:   # retry_too_long keeps the line without a summary; the failure holds a send
+            llm_check.failed("gist shorten", exc)
+            raise
+        llm_check.ok()
+        return out
+    gists, gists_dropped = verify.retry_too_long(gists, gists_dropped, {c.notice_id: c for c in cands}, shorten)
     report["gists_dropped"] = gists_dropped
     # the subject (2026-11-29): one Haiku call for the top kept pick, checked like a headline; a model error or
     # every option too long or failing a check falls back to the headline shortened at a word. The spend cap is
-    # not caught (2026-12-01): model.CapError fails the run and nothing is sent.
+    # not caught (2026-12-01): model.CapError fails the run and nothing is sent. A model error is recorded
+    # (2026-12-06): the fallback subject is for the draft only, the send is held. Options the checks turn down are
+    # not a failure.
     written = None
-    if picks:
+    if picks and calls:
         top = picks[0]
         try:
             options = model.subject_options(top, by_id[top["notice_id"]], budget, call_fn,
@@ -310,7 +382,10 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
                                                          render.subject_room())
             report["subject_model"] = {"options": options, "chosen": written, "turned_down": turned_down}
         except llm.ModelError as exc:
+            llm_check.failed("subject", exc)
             report["subject_model"] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        else:
+            llm_check.ok()
     subject = render.subject(picks, as_of, written)
     body = render.body(picks, by_id, len(cands), window, all_cands=cands, gists=gists, date_et=today_et)
     report["subject"], report["body"] = subject, body
@@ -328,7 +403,18 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
                       "spent_usd": report["spent_usd"]}), file=sys.stderr)
 
     if not a.send:
+        if llm_check.problems:
+            print("a --send run would be held: " + " | ".join(llm_check.problems), file=sys.stderr)
         return 0
+    meta = {"from_watermark": st.watermark(state).isoformat() if st.watermark(state) else None,
+            "to_watermark": new_wm.isoformat() if new_wm else None, "dataset_revision": rev,
+            "notices_reviewed": len(cands), "picks": [p["notice_id"] for p in picks],
+            "digest_version": model.VERSION}
+    # A model call failed (2026-12-06): save what was built as a Buttondown draft, never sent, and hold. This
+    # comes before the quiet-day branches below: a day that looks quiet because a call failed is not quiet.
+    if llm_check.problems:
+        draft = send_fn(subject, body, metadata=meta, status="draft")
+        raise HeldSend(llm_check.problems, {"action": "draft saved, not sent", **(draft or {})})
     quiet_holiday = is_quiet_holiday(date.fromisoformat(today_et))
     if not picks and (a.zero_picks == "skip" or quiet_holiday):
         report["skipped"] = ("no picks and --zero-picks skip" if a.zero_picks == "skip" else
@@ -349,10 +435,6 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
                              f"held for the next digest (last sent {last})")
         print(report["skipped"], file=sys.stderr)
         return 0
-    meta = {"from_watermark": st.watermark(state).isoformat() if st.watermark(state) else None,
-            "to_watermark": new_wm.isoformat() if new_wm else None, "dataset_revision": rev,
-            "notices_reviewed": len(cands), "picks": [p["notice_id"] for p in picks],
-            "digest_version": model.VERSION}
     sched = scheduled_publish_date(now, a.send_at)
     kw = {"publish_date": sched} if sched else {}
     if sched:

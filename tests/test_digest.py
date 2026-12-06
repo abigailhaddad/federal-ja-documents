@@ -276,6 +276,12 @@ class FakeReader:
     def extractions(self, ids):
         return {}
 
+    def extraction_failures(self):
+        return []
+
+    def transcription_errors(self, ids):
+        return []
+
 
 def fake_model(picks):
     def call(prompt, *, schema, tool_name, model, max_tokens, effort, timeout):

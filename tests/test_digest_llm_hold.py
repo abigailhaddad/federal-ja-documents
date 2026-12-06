@@ -1,0 +1,249 @@
+"""Held sends (2026-12-06): a failed model call, a missing ANTHROPIC_API_KEY, or an upstream extraction failure
+for a notice the email covers holds a --send run (topic_mail.LLMCheck, HELD_EXIT). No network, no paid calls."""
+import json
+
+import pytest
+from topic_mail import HELD_EXIT
+
+from federal_ja.analysis import llm, table
+from federal_ja.digest import candidates as cand_mod, model, run as digest_run, verify
+from tests.test_digest import NOW, T, FakeReader, _seed, args, pick
+
+
+def model_failing(tool_to_fail, picks=None, calls=None):
+    """A fake model call that raises ModelError (as llm.call does after its retries) for one tool name."""
+    picks = [pick()] if picks is None else picks
+
+    def call(prompt, *, schema, tool_name, model, max_tokens, effort, timeout):
+        if calls is not None:
+            calls.append(tool_name)
+        if tool_name == tool_to_fail:
+            raise llm.ModelError("Anthropic call failed after 4 attempts: overloaded")
+        return {"picks": picks}, {"cost_usd": 0.01, "input_tokens": 100, "output_tokens": 50}
+    return call
+
+
+class Recorder:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, subject, body, *, metadata, status, **kw):
+        self.calls.append({"subject": subject, "status": status, "metadata": metadata})
+        return {"id": f"em_{len(self.calls)}", "status": status, "absolute_url": "https://example.invalid/x"}
+
+
+def go(tmp_path, *extra, call_fn, reader=FakeReader, now=NOW):
+    send = Recorder()
+    rc = digest_run.run(args(tmp_path, *extra), reader_factory=reader, revision_fn=lambda: "rev1",
+                        call_fn=call_fn, send_fn=send, recent_fn=lambda: [], now=now)
+    rep = json.loads((tmp_path / "out" / "picks.json").read_text())
+    return rc, send.calls, rep
+
+
+@pytest.mark.parametrize("tool", ["record_picks", "record_subject", "record_scores"])
+def test_a_failed_model_call_holds_the_send_and_saves_a_draft(tmp_path, tool):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(tool))
+    assert rc == HELD_EXIT
+    assert [s["status"] for s in sent] == ["draft"]          # a draft for a look; never about_to_send
+    assert not (tmp_path / "state.json").exists()            # the window stays open for the next run
+    assert not rep.get("sent") and "archive_file" not in rep
+    assert rep["held"] and "model call(s) failed" in rep["held"][0]
+    assert rep["held_draft"]["action"] == "draft saved, not sent" and rep["held_draft"]["id"] == "em_1"
+    assert rep["model_calls"]["failed"] == 1
+
+
+def test_a_failed_gist_shortening_call_holds_the_send(tmp_path, monkeypatch):
+    # a gist dropped only for length gets one shortening call; that call failing holds the send
+    monkeypatch.setattr(verify, "verify_gists",
+                        lambda gists, cands: ({}, [{"notice_id": "n1", "what": "gist", "value": "x " * 60,
+                                                    "reason": "longer than 30 words"}]))
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing("record_shortened"))
+    assert rc == HELD_EXIT and [s["status"] for s in sent] == ["draft"]
+    assert any("gist shorten" in f for f in rep["model_calls"]["failures"])
+
+
+def test_all_calls_working_still_sends(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None))
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"] and rep["sent"] is True
+    assert rep["model_calls"]["failed"] == 0 and rep["model_calls"]["problems"] == []
+
+
+def test_quiet_day_built_on_a_failed_ranking_call_is_held_not_skipped(tmp_path):
+    # 1 notice and no picks would be a "quiet day" (sends nothing, exits 0); with the ranking call failed it is
+    # held instead, and the state is left alone
+    before = _seed(tmp_path, "2026-10-26")
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing("record_picks"), now=T("2026-10-27T13:00:00"))
+    assert rc == HELD_EXIT and "skipped" not in rep and rep["held"]
+    assert json.loads((tmp_path / "state.json").read_text()) == before
+    assert [s["status"] for s in sent] == ["draft"]
+
+
+def test_zero_picks_skip_with_a_failed_call_is_held(tmp_path):
+    rc, sent, rep = go(tmp_path, "--send", "--zero-picks", "skip", call_fn=model_failing("record_picks"))
+    assert rc == HELD_EXIT and "skipped" not in rep
+
+
+def test_missing_key_holds_before_any_model_call(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    calls = []
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls))
+    assert rc == HELD_EXIT and calls == [] and sent == []
+    assert rep["held"] == ["no ANTHROPIC_API_KEY"]
+    assert not (tmp_path / "state.json").exists()
+    assert (tmp_path / "out" / "digest.md").read_text().startswith("(held, nothing sent: no ANTHROPIC_API_KEY")
+
+
+def test_missing_key_dry_run_still_builds_a_preview(tmp_path, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    calls = []
+    rc, sent, rep = go(tmp_path, "--dry-run", call_fn=model_failing(None, calls=calls))
+    assert rc == 0 and calls == [] and sent == []
+    assert rep["model_calls"]["problems"] == ["no ANTHROPIC_API_KEY"]
+
+
+class ReaderWithFailures(FakeReader):
+    FAILS = [{"notice_id": "n1", "stage": "extract", "error": "ModelError: overloaded"}]
+
+    def extraction_failures(self):
+        return list(self.FAILS)
+
+
+def test_upstream_failure_for_a_notice_in_the_email_holds_before_any_model_call(tmp_path):
+    calls = []
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls), reader=ReaderWithFailures)
+    assert rc == HELD_EXIT and calls == [] and sent == []
+    assert "upstream extract n1" in rep["held"][0]
+    assert rep["extraction_failures"]["in_this_email"][0]["notice_id"] == "n1"
+    assert not (tmp_path / "state.json").exists()
+
+
+def test_upstream_second_call_failure_holds_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "n1", "stage": "second_call", "error": "x"}])
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == HELD_EXIT and "upstream second_call n1" in rep["held"][0]
+
+
+def test_upstream_capped_notice_is_recorded_as_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "n1", "stage": "extract",
+                                                       "error": "capped: not sent under --max-usd 0.0"}])
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == HELD_EXIT and sent == []
+    assert "capped upstream extract n1: spend cap" in rep["held"][0]
+
+
+def test_upstream_failure_outside_the_email_does_not_hold(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithFailures, "FAILS", [{"notice_id": "someone_else", "stage": "extract",
+                                                       "error": "x"}])
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
+    assert rep["extraction_failures"] == {"listed": 1, "in_this_email": []}
+
+
+class ReaderWithTranscriptionError(FakeReader):
+    def transcription_errors(self, ids):
+        return [{"notice_id": "n1", "resource_id": "r1", "error": "APIConnectionError: timed out"}]
+
+
+def test_upstream_transcription_failure_holds(tmp_path):
+    calls = []
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls),
+                       reader=ReaderWithTranscriptionError)
+    assert rc == HELD_EXIT and calls == [] and sent == []
+    assert "upstream transcription n1 r1" in rep["held"][0]
+
+
+def test_pages_left_untranscribed_hold_as_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(ReaderWithTranscriptionError, "transcription_errors", lambda self, ids: [
+        {"notice_id": "n1", "resource_id": "r1", "error": "untranscribed", "untranscribed_pages": 3}])
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None), reader=ReaderWithTranscriptionError)
+    assert rc == HELD_EXIT and sent == [] and "capped upstream transcription n1 r1" in rep["held"][0]
+
+
+def test_reader_transcription_errors_leave_out_declines(tmp_path):
+    import duckdb
+    import pandas as pd
+    (tmp_path / "data").mkdir()
+    att = [("a", "r1", "refusal"), ("a", "r2", "APIStatusError: Output blocked by content filtering policy"),
+           ("a", "r3", "RateLimitError: 429"), ("a", "r4", None), ("a", "r6", None), ("b", "r5", "RateLimitError")]
+    pd.DataFrame([{"notice_id": n, "resource_id": r, "transcription_error": e, "download_status": "ok"}
+                  for n, r, e in att]).to_parquet(tmp_path / "data" / "attachments.parquet")
+    pages = [("a", "r1", True, "native"), ("a", "r3", True, "native"),
+             ("a", "r4", True, "native"), ("a", "r4", True, "native"),      # left untranscribed (cap), no error
+             ("a", "r6", True, "transcription"), ("a", "r6", False, "native")]   # done
+    pd.DataFrame([{"notice_id": n, "resource_id": r, "needs_transcription": nt, "text_source": ts}
+                  for n, r, nt, ts in pages]).to_parquet(tmp_path / "data" / "pages.parquet")
+    r = cand_mod.DatasetReader.__new__(cand_mod.DatasetReader)
+    r.base, r.con = str(tmp_path) + "/", duckdb.connect()
+    assert r.transcription_errors(["a"]) == [
+        {"notice_id": "a", "resource_id": "r3", "error": "RateLimitError: 429", "untranscribed_pages": 1},
+        {"notice_id": "a", "resource_id": "r4", "error": "untranscribed", "untranscribed_pages": 2}]
+    assert r.transcription_errors([]) == []
+
+
+def test_dry_run_with_a_failure_reports_it_and_sends_nothing(tmp_path):
+    rc, sent, rep = go(tmp_path, "--dry-run", call_fn=model_failing(None), reader=ReaderWithFailures)
+    assert rc == 0 and sent == [] and rep["model_calls"]["problems"]
+
+
+def test_spend_cap_still_fails_the_run_rather_than_being_recorded(tmp_path):
+    with pytest.raises(model.CapError):
+        go(tmp_path, "--send", "--max-usd", "0.0001", call_fn=model_failing(None))
+
+
+# ── the published failures file ─────────────────────────────────────────────
+
+def _jl(p, rows):
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+
+def test_current_failures_lists_only_notices_still_without_a_record(tmp_path):
+    _jl(tmp_path / "extractions.jsonl", [{"notice_id": "done"}])
+    _jl(tmp_path / "skipped.jsonl", [{"notice_id": "refused", "reason": "model_refused"}])
+    _jl(tmp_path / "extras.jsonl", [{"notice_id": "done"}])
+    _jl(tmp_path / "failures.jsonl", [
+        {"notice_id": "done", "model": "m", "error": "old failure, later extracted", "at": "t0"},
+        {"notice_id": "failed", "model": "m", "error": "first", "at": "t1"},
+        {"notice_id": "failed", "model": "m", "error": "second", "at": "t2"},
+        {"notice_id": "refused", "model": "m", "error": "ModelError: refused", "at": "t1"}])
+    _jl(tmp_path / "extras_failures.jsonl", [{"notice_id": "x2", "model": "m", "error": "e", "at": "t1"},
+                                             {"notice_id": "done", "model": "m", "error": "e", "at": "t1"}])
+    got = table.current_failures(tmp_path)
+    # a refused notice has a skip record and is never retried: not listed (an open question for the owner)
+    assert [(f["notice_id"], f["stage"]) for f in got] == [("failed", "extract"), ("x2", "second_call")]
+    assert got[0]["error"] == "second"
+    n = table.write_failures(tmp_path, tmp_path / "f.json", "sha1")
+    doc = json.loads((tmp_path / "f.json").read_text())
+    assert n == 2 and doc["dataset_revision"] == "sha1" and len(doc["failures"]) == 2
+
+
+def test_current_failures_empty_with_no_failure_files(tmp_path):
+    assert table.current_failures(tmp_path) == []
+
+
+class _Resp:
+    def __init__(self, code, body=None):
+        self.status_code, self._body = code, body
+
+    def json(self):
+        return self._body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+def _reader():
+    r = cand_mod.DatasetReader.__new__(cand_mod.DatasetReader)
+    r.base = "https://example.invalid/rev/"
+    return r
+
+
+def test_reader_failures_file(monkeypatch):
+    import requests
+    monkeypatch.setattr(requests, "get", lambda url, timeout: _Resp(404))
+    assert _reader().extraction_failures() is None             # no file at this commit
+    monkeypatch.setattr(requests, "get", lambda url, timeout: _Resp(200, {"failures": [{"notice_id": "a"}]}))
+    assert _reader().extraction_failures() == [{"notice_id": "a"}]
+    monkeypatch.setattr(requests, "get", lambda url, timeout: _Resp(503))
+    with pytest.raises(RuntimeError):                          # can't tell: fail the run, send nothing
+        _reader().extraction_failures()

@@ -266,6 +266,10 @@ def test_cli_batch_zero_cap_sends_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(llm, "batch_call", batch_call)
     out = tmp_path / "out"
     assert cli.main(["extract", "--batch", "--out", str(out), "--data-dir", str(dd), "--max-usd", "0"]) == 0
+    # 2026-12-06: the notices the cap left unsent are recorded, so a digest covering one holds its send
+    fails = [json.loads(ln) for ln in (out / "failures.jsonl").read_text().splitlines()]
+    assert sorted(f["notice_id"] for f in fails) == sorted(ids)
+    assert all(f["error"].startswith("capped") for f in fails)
 
 
 def test_refused_notices_are_not_sent_again(tmp_path, monkeypatch):

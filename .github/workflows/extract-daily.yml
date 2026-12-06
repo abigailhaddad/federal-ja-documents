@@ -10,6 +10,12 @@ name: Daily experimental field extraction
 # estimated cost did not fit) exits 3, which fails the run before the table is
 # published, and the digest then refuses to send (digest/upstream.py).
 #
+# Failed notices (2026-12-06): a notice whose call still fails after its
+# retries doesn't fail the run (it is retried the next day), but it is listed
+# in analysis/extraction_failures.json, published in the same commit as the
+# table. The digest reads that file and holds its send when a notice it would
+# cover is listed; failures for other notices don't hold it.
+#
 # The automatic run is OFF until the repository variable
 # EXTRACT_DAILY_ENABLED is set to "true" (Settings -> Secrets and variables
 # -> Actions -> Variables). workflow_run triggers only fire for the workflow
@@ -90,7 +96,10 @@ jobs:
         shell: bash
         run: |
           # exit 1 means some notices' model calls failed: they are retried on
-          # the next run and the rest are still published. Anything else stops
+          # the next run and the rest are still published. The job does not
+          # fail on it, but the failed notices are published with the table
+          # (analysis/extraction_failures.json, 2026-12-06) and the digest
+          # holds a send that covers any of them (digest/run.py). Anything else stops
           # (exit 2 in batch mode: the batch could not be created at all, e.g.
           # no API credit; exit 3: the spend cap was hit).
           BATCH_FLAG=""
@@ -111,7 +120,9 @@ jobs:
           # row would be lost and paid for again the next day. Seeded records
           # count as done, so this sends only new notices. One call at a time,
           # not a batch: a day's handful costs cents and a batch can take hours.
-          # exit 1 = some calls failed (retried next run); the rest are kept.
+          # exit 1 = some calls failed (retried next run); the rest are kept, and
+          # the failed notices go in analysis/extraction_failures.json like the
+          # first call's (the digest holds a send that covers one).
           # exit 3 = the spend cap was hit: the run fails before publishing.
           CAP="${{ inputs.second_call_max_usd || '0.50' }}"
           if [ "$CAP" = "0" ]; then echo "second call skipped (cap 0)"; exit 0; fi
@@ -139,4 +150,6 @@ jobs:
             second_call.log
             table.log
             work/extract/failures.jsonl
+            work/extract/extras_failures.jsonl
+            work/extraction_failures.json
           if-no-files-found: ignore

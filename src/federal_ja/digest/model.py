@@ -211,17 +211,31 @@ def _call(stage: str, cards: list[str], schema: dict, tool: str, budget: dict, c
     return raw, usage
 
 
-def screen(cands: list[Candidate], budget: dict, call_fn=None, batch: int = SCREEN_BATCH) -> dict[str, dict]:
+def screen(cands: list[Candidate], budget: dict, call_fn=None, batch: int = SCREEN_BATCH,
+           check=None) -> dict[str, dict]:
     """{notice_id: {score, reason, gist}} for every candidate (score -1 if
     the model left one out). The gist is the one-line summary shown in the
     email's "All new notices" list (2026-10-21), so this runs every day, not
-    only when there are more candidates than the shortlist."""
+    only when there are more candidates than the shortlist.
+
+    check: the run's topic_mail.LLMCheck (2026-12-06). With it, a batch whose call fails after its retries is
+    recorded there (which holds a send) and its candidates are left unscored, so a draft can still be built;
+    without it the ModelError is raised. The spend cap (CapError) is always raised."""
     call_fn = call_fn or llm.call
     out: dict[str, dict] = {}
     for i in range(0, len(cands), batch):
         chunk = cands[i:i + batch]
-        raw, _ = _call("screen", [card(c, SCREEN_CHARS) for c in chunk], SCREEN_SCHEMA, "record_scores",
-                       budget, call_fn)
+        try:
+            raw, _ = _call("screen", [card(c, SCREEN_CHARS) for c in chunk], SCREEN_SCHEMA, "record_scores",
+                           budget, call_fn)
+        except llm.ModelError as exc:
+            if check is None:
+                raise
+            check.failed(f"screen batch {i // batch + 1} ({len(chunk)} notices)", exc)
+            raw = {}
+        else:
+            if check is not None:
+                check.ok()
         ids = {c.notice_id for c in chunk}
         for s in (raw or {}).get("scores") or []:
             if s.get("notice_id") in ids:
