@@ -19,7 +19,7 @@ dependencies = [
     "duckdb>=1.5.6",
     "pyyaml>=6.0",
     # topic lookup for the Federal Data Stories list (the digest goes to the "J&A digest" topic only)
-    "topic-mail @ git+https://github.com/abigailhaddad/topic-mail@c1739284af1db0e6f294abcb4ccbb0ddb01504a5",
+    "topic-mail @ git+https://github.com/abigailhaddad/topic-mail@8d24c394a3452ce4b65a9f5e5da492d1d0c4ae3e",
 ]
 
 [project.scripts]

@@ -287,8 +287,8 @@ Everything dropped is listed with its reason in `picks.json`
   It does not hold, and sends, for one notice whose extraction or second call
   failed upstream, one notice whose scanned attachment failed transcription,
   or one model refusal (the call worked and declined; a refused screen batch
-  counts one failure per notice in it, a refused ranking, gist or subject
-  call counts one). Those notices go out as plain lines, and
+  counts one failure per notice in it, a refused gist shortening or subject
+  counts one; a refused ranking holds, since it covers the whole email). Those notices go out as plain lines, and
   `model_calls.notes` in `picks.json` lists them. Permanent declines (an
   extraction refusal; a transcription refusal or content-filter block) are
   never counted. A hold known before any model call (missing key, upstream
