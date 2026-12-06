@@ -47,7 +47,7 @@ from importlib.resources import files
 from pathlib import Path
 
 import yaml
-from topic_mail import HELD_EXIT, HeldSend, LLMCheck
+from topic_mail import HELD_EXIT, HeldSend, LLMCheck, retry_waited
 
 from ..analysis import llm
 from . import archive as ar, buttondown, model, render, state as st, verify
@@ -218,7 +218,8 @@ def run(a, *, store=None, archive=None, reader_factory=DatasetReader, revision_f
         report["traceback"] = traceback.format_exc()[-3000:]
         raise
     finally:
-        report["model_calls"] = {**llm_check.summary(), "problems": llm_check.problems, "notes": llm_check.notes}
+        report["model_calls"] = {**llm_check.summary(), "problems": llm_check.problems, "notes": llm_check.notes,
+                                "retry_waited_s": round(retry_waited(), 1)}
         report["held_key"] = held_key(llm_check)
         (a.out / "picks.json").write_text(json.dumps(report, indent=1, default=str, ensure_ascii=False))
 
@@ -378,7 +379,7 @@ def _run(a, report, store, archive, reader_factory, revision_fn, call_fn, send_f
             raw, sent = model.rank(short, budget, call_fn)
             llm_check.ok()
         except llm.ModelError as exc:   # recorded: holds the send; the draft says nothing was picked
-            model.record_error(llm_check, "rank", exc)
+            model.record_error(llm_check, "rank", exc, whole_email=True)   # a refusal holds too: no picks
     report["ranked"] = [c.notice_id for c in sent]
     report["model_answer"] = raw
     by_id = {c.notice_id: c for c in sent}

@@ -211,6 +211,15 @@ def test_a_refused_subject_is_an_item_failure_and_does_not_hold(tmp_path):
     assert rep["model_calls"]["failed"] == 0 and rep["model_calls"]["notes"] == ["subject: the model declined"]
 
 
+def test_a_refused_rank_call_holds_the_send(tmp_path):
+    # the rank call covers the whole email: a refusal leaves no picks, so it is llm.failed, not one item refusal
+    rc, sent, rep = go(tmp_path, "--send", call_fn=refusing("record_picks"), reader=FourNotices)
+    assert rc == HELD_EXIT
+    assert [s["status"] for s in sent] == ["draft"] and not (tmp_path / "state.json").exists()
+    assert rep["model_calls"]["failed"] == 1 and rep["held_key"] == ["failed: rank"]
+    assert "retry_waited_s" in rep["model_calls"]
+
+
 def test_a_refused_screen_batch_counts_each_notice_and_holds_past_half(tmp_path):
     rc, sent, rep = go(tmp_path, "--send", call_fn=refusing("record_scores"), reader=FourNotices)
     assert rc == HELD_EXIT                                         # 4 of 4 notices unscored by refusal
@@ -313,3 +322,14 @@ def test_reader_failures_file(monkeypatch):
     monkeypatch.setattr(requests, "get", lambda url, timeout: _Resp(503))
     with pytest.raises(RuntimeError):                          # can't tell: fail the run, send nothing
         _reader().extraction_failures()
+
+
+def test_a_retry_run_hours_after_a_sent_edition_makes_no_model_call_and_sends_nothing(tmp_path):
+    # the same edition (Eastern date) 2.5 hours later: returns before any model call (an automatic retry dispatch is safe)
+    from datetime import timedelta
+    rc, sent, rep = go(tmp_path, "--send", call_fn=model_failing(None))
+    assert rc == 0 and [s["status"] for s in sent] == ["about_to_send"]
+    calls = []
+    rc, sent2, rep2 = go(tmp_path, "--send", call_fn=model_failing(None, calls=calls), now=NOW + timedelta(hours=2.5))
+    assert rc == 0 and sent2 == [] and calls == []
+    assert rep2["skipped"].startswith("a digest was already sent today")

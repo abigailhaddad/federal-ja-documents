@@ -211,11 +211,12 @@ def _call(stage: str, cards: list[str], schema: dict, tool: str, budget: dict, c
     return raw, usage
 
 
-def record_error(check, what: str, exc: BaseException, n_items: int = 1) -> None:
+def record_error(check, what: str, exc: BaseException, n_items: int = 1, whole_email: bool = False) -> None:
     """Record a failed digest model call on the run's LLMCheck (2026-12-05 rule). A refusal (llm.REFUSED: the model
     answered and declined) is n_items item failures (check.refused), which hold only past half the notices; any
-    other ModelError is an API failure (check.failed) and holds."""
-    if str(exc) == llm.REFUSED:
+    other ModelError is an API failure (check.failed) and holds. whole_email: the call covers the whole email (the
+    rank call), so a refusal there holds too (check.failed): an email with no picks must not go out."""
+    if str(exc) == llm.REFUSED and not whole_email:
         for k in range(n_items):
             check.refused(what if n_items == 1 else f"{what} #{k + 1}")
     else:

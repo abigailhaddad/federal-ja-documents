@@ -180,11 +180,11 @@ class Transcriber:
         if client is None:
             import os
 
-            import anthropic
+            from topic_mail import anthropic_client
             # Keys that are not scoped to a workspace need this header.
             ws = os.environ.get("ANTHROPIC_WORKSPACE_ID")
             headers = {"anthropic-workspace-id": ws} if ws else None
-            client = anthropic.Anthropic(max_retries=6, default_headers=headers)
+            client = anthropic_client(max_retries=6, default_headers=headers)
         self.client = client
         self.model = model
         self.pages_per_chunk = pages_per_chunk

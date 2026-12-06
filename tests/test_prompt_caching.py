@@ -198,3 +198,16 @@ def test_transcribe_cost_cache_prices():
     assert tr.cost_usd(1000, 100) == pytest.approx(1000 / 1e6 * 0.10 + 100 / 1e6 * 0.50)
     assert tr.cost_usd(1000, 0, cache_read_tokens=1000) == pytest.approx(1000 * 0.1 / 1e6 * 0.10)
     assert tr.cost_usd(1000, 0, cache_creation_tokens=1000) == pytest.approx(1000 * 1.25 / 1e6 * 0.10)
+
+
+def test_the_client_is_built_through_topic_mail_anthropic_client(monkeypatch):
+    """Retries come from topic_mail.anthropic_client (no loop here): kwargs pass through, nothing else is added."""
+    import topic_mail
+
+    built = []
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-not-a-key")
+    monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_x")
+    monkeypatch.setattr(topic_mail, "anthropic_client", lambda **kw: built.append(kw) or "client")
+    assert llm._anthropic_client(123) == "client"
+    assert built == [{"api_key": "test-not-a-key", "timeout": 123,
+                      "default_headers": {"anthropic-workspace-id": "wrkspc_x"}}]
