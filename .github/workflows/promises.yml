@@ -1,0 +1,82 @@
+name: Sole-source promises check (experimental)
+
+# Checks each day's new sole-source notices against what the agency wrote earlier about competing the work
+# (docs/promises.md) and opens one issue per finding, marked experimental. The findings are not checked by a person.
+# Separate from the newsletter: nothing here feeds the digest, and a failure here can't hold it.
+#
+# Runs after the daily extraction run that follows a collection (it uses that run's vendor names). Manual runs only
+# print the issues unless "post" is ticked. seen.json (the notices already checked) is kept in the Actions cache; if
+# it is ever lost, only the last two days are checked, and a notice that already has an issue never gets another.
+on:
+  workflow_run:
+    workflows: ["Daily experimental field extraction"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "First posted date to check (YYYY-MM-DD); blank = the normal window"
+        default: ""
+      post:
+        description: "Open the issues (otherwise they are only printed, and nothing is recorded as checked)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: promises-check
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_run')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+      GH_TOKEN: ${{ github.token }}
+      SINCE: ${{ inputs.since }}
+      POST: ${{ github.event_name == 'workflow_run' || inputs.post }}
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - uses: actions/cache/restore@v4
+        with:
+          path: seen.json
+          key: promises-seen-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: promises-seen-
+      - name: Check the new notices
+        run: |
+          # collection can pick a notice up days after it was posted, so look back 14 days and skip what was checked
+          if [ -z "$SINCE" ]; then
+            if [ -f seen.json ]; then SINCE=$(date -u -d '14 days ago' +%F); else SINCE=$(date -u -d '2 days ago' +%F); fi
+          fi
+          SEEN=(--seen seen.json)
+          if [ "$POST" != "true" ]; then SEEN=(); fi
+          uv run python -m federal_ja.promises.cli --since "$SINCE" --until "$(date -u +%F)" "${SEEN[@]}" --max-usd 0.75 --out work/promises
+      - name: Open the issues
+        if: always() && hashFiles('work/promises/findings.json') != ''
+        run: |
+          FLAG=(); if [ "$POST" = "true" ]; then FLAG=(--post); fi
+          uv run python -m federal_ja.promises.issues work/promises/findings.json --repo "$GITHUB_REPOSITORY" "${FLAG[@]}"
+      # only after the issues are open, so a failure to post is tried again the next day
+      - uses: actions/cache/save@v4
+        if: success() && env.POST == 'true'
+        with:
+          path: seen.json
+          key: promises-seen-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: promises
+          path: work/promises/
+          if-no-files-found: ignore
