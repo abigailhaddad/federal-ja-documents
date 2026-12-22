@@ -6,7 +6,7 @@ Finds new sole-source notices for work an earlier document said would be compete
 
 1. `find.py`: text rules pick out sentences in earlier documents about competing the work later.
 2. `match.py`: pairs a new notice with up to three earlier documents from the same department, by a shared contract number, or by vendor name plus enough uncommon words in common.
-3. `judge.py`: Claude Haiku reads each new notice with its earlier documents. Code then checks each answer: every quote must be in its document, the earlier sentence must not be a form letter or be hedged nearby, and the two documents must not cover the same dates.
+3. `judge.py`: Claude Haiku reads each new notice with its earlier documents. Code then checks each answer: every quote must be in its document, the earlier sentence must not be a form letter or be hedged nearby, and the two documents must not cover the same dates or carry the same J&A number.
 4. The vote: 3 calls per notice. If none finds anything, it stops; otherwise 9 in all, and 6 must agree on the same kind.
 
 A **reversal** is a new notice that mentions no coming competition. **Slipped** means it says one is still coming.
@@ -23,8 +23,9 @@ Each finding was read against both documents. Rules were changed after each wind
 |---|---|---|---|
 | Oct 22 - Nov 21, 2026 | promises4 | 13 of 16 | 1, arguable |
 | Oct 3 - 21, 2026 | promises6 | 4 of 5 | 0 |
+| Sep 21 - Oct 2, 2026 | promises7 | 10 of 12 | 2: 1 held up, 1 wrong |
 
-Reversals are too rare to have a rate. In a first run on Nov 22 - Dec 21, 2026, 2 of 3 were wrong; the hedge and protest checks were written from those two.
+Reversals are too rare to have a rate. In a first run on Nov 22 - Dec 21, 2026, 2 of 3 were wrong; the hedge and protest checks were written from those two. The wrong one in September was the same justification posted twice; the J&A-number check was written from it.
 
 ## Known limits
 

@@ -29,7 +29,7 @@ MAX_TOKENS = 6000
 NEW_CHARS = 14_000
 EARLIER_CHARS = 9_000
 PROMPT = files(__package__).joinpath("prompt.md").read_text(encoding="utf-8")
-VERSION = "2026-12-22.promises7"
+VERSION = "2026-12-22.promises8"
 FIRST_VOTES = 3
 VOTES = 9
 NEEDED = 6
@@ -142,6 +142,15 @@ def same_period(new: str, earlier: str) -> bool:
     return bool(n & e) and max(b for _, b in n) <= max(b for _, b in e)
 
 
+_JA_NUMBER = re.compile(r"J&A\s*(?:No|Number)\.?\s*:?\s*([A-Z0-9][\w-]*\d[\w-]*)", re.I)
+
+
+def same_ja_number(new: str, earlier: str) -> bool:
+    """Whether both documents carry the same J&A number: one justification, posted twice."""
+    n, e = ({m.upper() for m in _JA_NUMBER.findall(t)} for t in (new, earlier))
+    return bool(n & e)
+
+
 def check(new: Item, pairs: list[Pair], answer: dict, boilerplate: frozenset = frozenset()) -> tuple[list[dict], list[dict]]:
     """(kept findings, everything else with the reason it was left out)."""
     by_id = {p.earlier.notice_id: p for p in pairs}
@@ -159,6 +168,8 @@ def check(new: Item, pairs: list[Pair], answer: dict, boilerplate: frozenset = f
             why = f"same_work: {r['same_work']}"
         elif same_period(new.text, p.earlier.text):
             why = "same period as the earlier document: an amendment or a repost"
+        elif same_ja_number(new.text, p.earlier.text):
+            why = "same J&A number as the earlier document: a repost"
         elif r["commitment"] != "firm":
             why = f"commitment: {r['commitment']}"
         elif r["now"] not in ("no_competition_coming", "competition_still_coming"):

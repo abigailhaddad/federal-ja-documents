@@ -207,3 +207,9 @@ def test_one_issue_per_notice(tmp_path, monkeypatch):
     assert issues.main([str(f), "--repo", "o/r", "--post"]) == 0
     made = [s for a, s in calls if a[:2] == ("issue", "create")]
     assert len(made) == 1 and issues.marker("n2") in made[0]
+
+
+def test_same_ja_number():
+    assert judge.same_ja_number("page 5 J&A No: 23-0001-01 [REDACTED]", "J&A No. 23-0001-01")
+    assert not judge.same_ja_number("J&A No. 26-70 12 JUSTIFICATION", "J&A No. 25-27 12 JUSTIFICATION")
+    assert not judge.same_ja_number("J&A Number | Date Approved", "J&A Number | Date Approved")
