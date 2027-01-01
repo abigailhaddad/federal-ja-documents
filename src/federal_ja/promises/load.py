@@ -46,14 +46,23 @@ def _items(con, base: str, where: str) -> list[Item]:
 
 
 def presolicitations(con, since: str, until: str, base: str = PRESOL) -> tuple[list[Item], dict]:
+    import duckdb
     years = range(int(since[:4]), int(until[:4]) + 1)
     out, n = [], {"presolicitations": 0, "presolicitations_with_intent": 0}
     for y in years:
-        rows = con.sql(f"""select notice_id, left(cast(posted_date as varchar), 10) as posted, department as agency,
-              sub_tier, office, title, 'Presolicitation' as type, sam_url as sam_link, sol_number as solicitation_number,
-              description, cast(first_seen as varchar) as first_seen_at, response_deadline
-              from '{base}/notices-{y}.parquet'
-              where left(cast(posted_date as varchar), 10) between '{since}' and '{until}'""").df().to_dict("records")
+        try:
+            rows = con.sql(f"""select notice_id, left(cast(posted_date as varchar), 10) as posted, department as agency,
+                  sub_tier, office, title, 'Presolicitation' as type, sam_url as sam_link, sol_number as solicitation_number,
+                  description, cast(first_seen as varchar) as first_seen_at, response_deadline
+                  from '{base}/notices-{y}.parquet'
+                  where left(cast(posted_date as varchar), 10) between '{since}' and '{until}'""").df().to_dict("records")
+        except duckdb.HTTPException as e:
+            # That dataset writes a year's file with the year's first notice, so in January the new year's can
+            # be missing. Any other missing year, or any other error, fails the run.
+            if not (e.status_code == 404 and y == int(until[:4]) and until[5:7] == "01"):
+                raise
+            n["presolicitations_year_without_file"] = y
+            continue
         for r in rows:
             r = {k: _clean(v) for k, v in r.items()}
             n["presolicitations"] += 1

@@ -3,7 +3,9 @@ import json
 import re
 from pathlib import Path
 
-from federal_ja.promises import cli, issues, judge
+import pytest
+
+from federal_ja.promises import cli, issues, judge, load
 from federal_ja.promises.cli import run
 from federal_ja.promises.find import contract_numbers, promise_sentences, sole_source_intent, vendor_key
 from federal_ja.promises.match import Item, find_pairs
@@ -213,3 +215,32 @@ def test_same_ja_number():
     assert judge.same_ja_number("page 5 J&A No: 23-0001-01 [REDACTED]", "J&A No. 23-0001-01")
     assert not judge.same_ja_number("J&A No. 26-70 12 JUSTIFICATION", "J&A No. 25-27 12 JUSTIFICATION")
     assert not judge.same_ja_number("J&A Number | Date Approved", "J&A Number | Date Approved")
+
+
+class _NoFile:
+    """A DuckDB connection whose presolicitations file for ``missing`` answers with ``status``."""
+
+    def __init__(self, missing, status=404):
+        import duckdb
+        self.real, self.missing, self.status = duckdb.connect(), missing, status
+
+    def sql(self, query):
+        import duckdb
+        if f"notices-{self.missing}.parquet" in query:
+            error = duckdb.HTTPException("HTTP GET error")
+            error.status_code = self.status
+            raise error
+        return self.real.sql("select 1 where false")
+
+
+def test_new_years_missing_presolicitations_file_is_not_an_error_in_january():
+    out, counts = load.presolicitations(_NoFile(2027), "2026-12-18", "2027-01-01")
+    assert out == [] and counts["presolicitations_year_without_file"] == 2027
+
+
+@pytest.mark.parametrize("missing,status,until", [(2027, 404, "2027-02-01"), (2026, 404, "2027-01-01"),
+                                                 (2027, 500, "2027-01-01")])
+def test_any_other_missing_presolicitations_file_fails(missing, status, until):
+    import duckdb
+    with pytest.raises(duckdb.HTTPException):
+        load.presolicitations(_NoFile(missing, status), "2026-12-18", until)
